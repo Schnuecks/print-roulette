@@ -1,12 +1,14 @@
 """Tests for Print Roulette. Standard library only: python -m unittest"""
 
 import http.client
+import io
 import json
 import os
 import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
@@ -30,6 +32,9 @@ class SafeUrlTest(unittest.TestCase):
             "http://makerworld.com/en/models/1-x",  # no https
             "https://evil.example/x",  # unknown host
             "https://makerworld.com.evil.example/x",  # look-alike host
+            "https://user@makerworld.com/en/models/1-x",  # userinfo
+            "https://makerworld.com:8443/en/models/1-x",  # custom port
+            "https://makerworld.com/en/models/1 x",  # whitespace
             "javascript:alert(1)",
             "https://makerworld.com/" + "a" * 2000,  # too long
         ):
@@ -42,6 +47,7 @@ class SourceUrlTest(unittest.TestCase):
             "https://github.com/Schnuecks/print-roulette": "https://github.com/Schnuecks/print-roulette",
             "http://github.com/x": "",
             'https://github.com/x"><script>': "",
+            "https://github.com/x'onclick": "",
             "": "",
         }
         for value, expected in cases.items():
@@ -68,9 +74,16 @@ class CleanModelTest(unittest.TestCase):
         self.assertNotIn("_paid", model)
         self.assertNotIn("_nsfw", model)
 
-    def test_rejects_model_link_to_unknown_host(self):
-        with self.assertRaises(RuntimeError):
-            app.clean_model({"url": "https://evil.example/model"})
+    def test_rejects_model_link_to_unknown_or_image_host(self):
+        for url in ("https://evil.example/model", "https://media.printables.com/x.png"):
+            with self.assertRaises(RuntimeError):
+                app.clean_model({"url": url})
+
+    def test_drops_image_on_link_host(self):
+        model = app.clean_model(
+            {"url": "https://makerworld.com/en/models/1-a", "image": "https://makerworld.com/a.png"}
+        )
+        self.assertIsNone(model["image"])
 
     def test_truncates_long_texts(self):
         model = app.clean_model({"url": "https://cults3d.com/en/x", "title": "x" * 500, "creator": "y" * 500})
@@ -115,11 +128,18 @@ class RateLimiterTest(unittest.TestCase):
 
     def test_window_expires(self):
         limiter = app.RateLimiter(1)
-        with mock.patch.object(app.time, "time", return_value=1000.0):
+        with mock.patch.object(app.time, "monotonic", return_value=1000.0):
             self.assertTrue(limiter.allow("a"))
             self.assertFalse(limiter.allow("a"))
-        with mock.patch.object(app.time, "time", return_value=1061.0):
+        with mock.patch.object(app.time, "monotonic", return_value=1061.0):
             self.assertTrue(limiter.allow("a"))
+
+    def test_bounds_client_table(self):
+        limiter = app.RateLimiter(1)
+        limiter.MAX_CLIENTS = 3
+        for client in ("a", "b", "c", "d"):
+            limiter.allow(client)
+        self.assertEqual(list(limiter.hits.keys()), ["b", "c", "d"])
 
 
 class PublicUrlTest(unittest.TestCase):
@@ -134,6 +154,28 @@ class PublicUrlTest(unittest.TestCase):
     def test_forged_host_is_ignored(self):
         for host in ('evil.example"><script>', "a b", "", None, "x" * 300):
             self.assertEqual(app.derive_public_url(None, None, host), "", host)
+
+    def test_explicit_public_url_validation(self):
+        self.assertEqual(app.safe_public_url("https://roulette.example.com/"), "https://roulette.example.com")
+        for bad in ('https://x.example"><script>', "javascript:alert(1)", "https://x.example?a=1", ""):
+            self.assertEqual(app.safe_public_url(bad), "", bad)
+
+
+class HttpSecurityTest(unittest.TestCase):
+    def test_rejects_disallowed_upstream_url(self):
+        for url in ("http://makerworld.com/x", "https://evil.example/x", "https://127.0.0.1/x"):
+            with self.assertRaises(ValueError):
+                app.http(url)
+
+    def test_redirect_handler_blocks_foreign_hosts(self):
+        handler = app.SafeRedirectHandler()
+        req = urllib.request.Request("https://makerworld.com/sitemaps/index.xml")
+        for target in ("http://makerworld.com/x", "https://evil.example/x", "http://127.0.0.1/"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                handler.redirect_request(req, io.BytesIO(), 302, "Found", {}, target)
+            ctx.exception.close()
+        allowed = handler.redirect_request(req, io.BytesIO(), 302, "Found", {}, "/sitemaps/models.xml?page=1")
+        self.assertEqual(allowed.full_url, "https://makerworld.com/sitemaps/models.xml?page=1")
 
 
 class ServerTest(unittest.TestCase):
@@ -150,17 +192,32 @@ class ServerTest(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
-    def get(self, path, headers=None):
+    def request(self, method, path, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        conn.request("GET", path, headers=headers or {})
+        conn.request(method, path, headers=headers or {})
         resp = conn.getresponse()
         body = resp.read()
         conn.close()
         return resp, body
 
+    def get(self, path, headers=None):
+        return self.request("GET", path, headers=headers)
+
     def test_healthz(self):
         resp, body = self.get("/healthz")
         self.assertEqual((resp.status, body), (200, b"ok"))
+        head_resp, head_body = self.request("HEAD", "/healthz")
+        self.assertEqual((head_resp.status, head_body), (200, b""))
+
+    def test_head_random_is_rejected(self):
+        resp, body = self.request("HEAD", "/api/random?source=makerworld")
+        self.assertEqual((resp.status, body), (405, b""))
+        self.assertEqual(resp.getheader("Allow"), "GET")
+
+    def test_too_many_query_fields_returns_400(self):
+        resp, body = self.get("/api/random?a=1&b=2&c=3&d=4&e=5&f=6")
+        self.assertEqual(resp.status, 400)
+        self.assertEqual(json.loads(body)["code"], "invalid_request")
 
     def test_sources(self):
         resp, body = self.get("/api/sources")
@@ -269,7 +326,7 @@ class CultsRefillTest(unittest.TestCase):
         cults.fill_lock = threading.Lock()
         cults.pools = {False: [], True: []}
         cults.used = {False: [], True: []}
-        cults.last_call = 0.0
+        cults.last_call = None
         cults.paused_until = 0.0
         return cults
 
@@ -279,7 +336,7 @@ class CultsRefillTest(unittest.TestCase):
 
         def failing_fill(free):
             calls.append(free)
-            cults.last_call = app.time.time()
+            cults.last_call = app.time.monotonic()
             raise RuntimeError("api down")
 
         cults.fill = failing_fill
@@ -287,7 +344,7 @@ class CultsRefillTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 cults.random()
         self.assertEqual(len(calls), 1)  # pause after the error, no new calls
-        self.assertGreater(cults.paused_until, app.time.time())
+        self.assertGreater(cults.paused_until, app.time.monotonic())
 
     def test_empty_pool_is_not_refilled_on_every_request(self):
         cults = self.make()
@@ -295,7 +352,7 @@ class CultsRefillTest(unittest.TestCase):
 
         def empty_fill(free):
             calls.append(free)
-            cults.last_call = app.time.time()
+            cults.last_call = app.time.monotonic()
             return 0
 
         cults.fill = empty_fill
@@ -314,7 +371,7 @@ class CultsRefillTest(unittest.TestCase):
 
     def test_shown_models_do_not_repeat_until_the_pool_is_used_up(self):
         cults = self.make()
-        cults.last_call = app.time.time()  # no refill during the test
+        cults.last_call = app.time.monotonic()  # no refill during the test
         cults.pools[False] = [{"url": f"https://cults3d.com/en/{i}"} for i in range(5)]
         urls = [cults.random()["url"] for _ in range(5)]
         self.assertEqual(len(set(urls)), 5)
@@ -374,10 +431,13 @@ class MakerWorldTest(unittest.TestCase):
     def test_filters_apply(self):
         paid = {**self.API_ANSWER, "paidSetting": {"isPaid": True}}
         nsfw = {**self.API_ANSWER, "nsfw": True}
-        gone = urllib.error.HTTPError("u", 404, "not found", None, None)
+        gone = urllib.error.HTTPError("u", 404, "not found", None, io.BytesIO())
         mw, patch = self.make([paid, nsfw, gone, self.API_ANSWER])
-        with patch:
-            model = mw.random(free=True, safe=True)
+        try:
+            with patch:
+                model = mw.random(free=True, safe=True)
+        finally:
+            gone.close()
         self.assertFalse(model["_paid"] or model["_nsfw"])
 
     def test_api_failure(self):
@@ -389,6 +449,111 @@ class MakerWorldTest(unittest.TestCase):
             model = mw.random(free=False, safe=False)  # filters off: the link from the sitemap is enough
         self.assertEqual(model["title"], "Nice Model")
         self.assertIsNone(model["image"])
+
+    def test_sitemap_ignores_foreign_hosts_and_cleanly_parses_attributes(self):
+        mw = app.MakerWorld()
+        index_xml = (
+            "<loc>https://makerworld.com/sitemaps/models.xml?page=1</loc>"
+            "<loc>https://evil.example/sitemaps/models.xml?page=2</loc>"
+        )
+        page_xml = (
+            '<xhtml:link rel="alternate" href="https://makerworld.com/en/models/42-nice-model" />'
+            "<loc>https://makerworld.com/en/models/99-other-model</loc>"
+        )
+        with mock.patch.object(app, "http", side_effect=[index_xml, page_xml]):
+            pages = mw.sitemap_pages()
+            self.assertEqual(pages, ["https://makerworld.com/sitemaps/models.xml?page=1"])
+            self.assertEqual(mw.models_from_page(pages[0]), [(42, "nice-model"), (99, "other-model")])
+
+    def test_models_page_cache_expires_and_skips_empty(self):
+        mw = app.MakerWorld()
+        url = "https://makerworld.com/sitemaps/models.xml?page=1"
+        with (
+            mock.patch.object(app.time, "monotonic", return_value=100.0),
+            mock.patch.object(app, "http", return_value="<urlset/>"),
+        ):
+            self.assertEqual(mw.models_from_page(url), [])
+        self.assertNotIn(url, mw.cache)
+
+        xml_a = "<loc>https://makerworld.com/en/models/1-one</loc>"
+        xml_b = "<loc>https://makerworld.com/en/models/2-two</loc>"
+        with (
+            mock.patch.object(app.time, "monotonic", return_value=100.0),
+            mock.patch.object(app, "http", return_value=xml_a),
+        ):
+            self.assertEqual(mw.models_from_page(url), [(1, "one")])
+        with (
+            mock.patch.object(app.time, "monotonic", return_value=100.0 + app.DAY + 1),
+            mock.patch.object(app, "http", return_value=xml_b),
+        ):
+            self.assertEqual(mw.models_from_page(url), [(2, "two")])
+
+
+class PrintablesTest(unittest.TestCase):
+    def test_handles_null_data_and_normal_model(self):
+        src = app.Printables()
+        with mock.patch.object(app, "http", return_value='{"data": null, "errors": [{"message": "err"}]}'):
+            self.assertIsNone(src.exists(1))
+        ok = {
+            "data": {
+                "print": {
+                    "id": "12",
+                    "name": "Cube",
+                    "slug": "cube",
+                    "nsfw": False,
+                    "price": 0,
+                    "premium": False,
+                    "image": {"filePath": "media/a.jpg"},
+                    "user": {"publicUsername": "maker"},
+                }
+            }
+        }
+        with mock.patch.object(app, "http", return_value=json.dumps(ok)):
+            model = app.clean_model(src.exists(12))
+        self.assertEqual(model["url"], "https://www.printables.com/model/12-cube")
+        self.assertEqual(model["image"], "https://media.printables.com/media/a.jpg")
+
+
+class ThingiverseTest(unittest.TestCase):
+    def test_handles_missing_and_valid_response(self):
+        src = app.Thingiverse()
+        src.token = "tok"  # noqa: S105
+        err = urllib.error.HTTPError("u", 404, "not found", None, io.BytesIO())
+        try:
+            with mock.patch.object(app, "http", side_effect=err):
+                self.assertIsNone(src.exists(1))
+        finally:
+            err.close()
+        ok = {
+            "id": 5,
+            "name": "Bracket",
+            "thumbnail": "https://cdn.thingiverse.com/a.jpg",
+            "creator": {"name": "alice"},
+            "public_url": "https://www.thingiverse.com/thing:5",
+            "is_nsfw": False,
+        }
+        with mock.patch.object(app, "http", return_value=json.dumps(ok)):
+            model = app.clean_model(src.exists(5))
+        self.assertEqual(model["title"], "Bracket")
+        self.assertEqual(model["image"], "https://cdn.thingiverse.com/a.jpg")
+
+
+class RandomIdProbeTest(unittest.TestCase):
+    def test_failed_probe_uses_short_retry_window(self):
+        src = app.Printables()
+        done = threading.Event()
+
+        def failing_probe():
+            try:
+                raise RuntimeError("boom")
+            finally:
+                done.set()
+
+        src.probe_max = failing_probe
+        with mock.patch.object(app.time, "monotonic", return_value=100.0):
+            src.probe_in_background()
+            self.assertTrue(done.wait(2))
+        self.assertEqual(src.next_probe, 1000.0)
 
 
 if __name__ == "__main__":

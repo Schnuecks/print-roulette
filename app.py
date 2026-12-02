@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import re
+import signal
 import sys
 import threading
 import time
@@ -59,33 +60,72 @@ LINK_HOSTS = (
     "cults3d.com",
     "www.thingiverse.com",
 )
-ALLOWED_HOSTS = frozenset(IMAGE_HOSTS + LINK_HOSTS)
+# Hosts the server itself may contact (including redirects)
+UPSTREAM_HOSTS = frozenset(
+    (
+        "makerworld.com",
+        "api.printables.com",
+        "cults3d.com",
+        "api.thingiverse.com",
+    )
+)
+IMAGE_HOST_SET = frozenset(IMAGE_HOSTS)
+LINK_HOST_SET = frozenset(LINK_HOSTS)
+ALLOWED_HOSTS = IMAGE_HOST_SET | LINK_HOST_SET
 
 
-def safe_url(url):
-    """Return the URL if it uses https and points to a known host, otherwise None."""
-    if not url or not isinstance(url, str) or len(url) > 2000:
+def _has_control_or_space(value):
+    return any(ord(c) <= 0x20 or ord(c) == 0x7F for c in value)
+
+
+def safe_url(url, hosts=ALLOWED_HOSTS):
+    """Return the URL if it uses https on an allowed host without userinfo or custom ports."""
+    if not url or not isinstance(url, str) or len(url) > 2000 or _has_control_or_space(url):
         return None
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError:
         return None
-    if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS:
+    if (
+        parts.scheme != "https"
+        or parts.hostname not in hosts
+        or parts.username is not None
+        or parts.password is not None
+        or parts.port is not None
+    ):
         return None
     return url
 
 
 def safe_source_url():
     """Only https links go into the footer; anything else hides the link."""
-    parts = urllib.parse.urlsplit(SOURCE_URL) if SOURCE_URL else None
-    if not parts or parts.scheme != "https" or not parts.hostname or '"' in SOURCE_URL or "<" in SOURCE_URL:
+    if not SOURCE_URL or _has_control_or_space(SOURCE_URL) or any(c in SOURCE_URL for c in ('"', "'", "<", ">")):
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(SOURCE_URL)
+    except ValueError:
+        return ""
+    if parts.scheme != "https" or not parts.hostname:
         return ""
     return SOURCE_URL
 
 
+def safe_public_url(url):
+    """Validate an explicit PUBLIC_URL so it cannot inject markup into HTML attributes."""
+    if not url or _has_control_or_space(url) or any(c in url for c in ('"', "'", "<", ">")):
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment:
+        return ""
+    return url.rstrip("/")
+
+
 def clean_model(model):
     """Normalise and check what is sent to the browser."""
-    url = safe_url(model.get("url"))
+    url = safe_url(model.get("url"), LINK_HOST_SET)
     if not url:
         raise RuntimeError("Model link points to an unexpected host")
     title = re.sub(r"\s+", " ", str(model.get("title") or "")).strip()[:200] or ""
@@ -96,7 +136,7 @@ def clean_model(model):
         "title": title,
         "creator": creator,
         "url": url,
-        "image": safe_url(model.get("image")),
+        "image": safe_url(model.get("image"), IMAGE_HOST_SET),
     }
 
 
@@ -127,6 +167,19 @@ def secret(name):
     return os.environ.get(name, "").strip()
 
 
+class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only within the known https upstream hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not safe_url(target, UPSTREAM_HOSTS):
+            raise urllib.error.HTTPError(req.full_url, code, "Redirect to disallowed host", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+HTTP_OPENER = urllib.request.build_opener(SafeRedirectHandler)
+
+
 def http(url, data=None, headers=None, timeout=UPSTREAM_TIMEOUT):
     hdrs = {"User-Agent": UA, "Accept": "application/json, application/xml, text/xml"}
     hdrs.update(headers or {})
@@ -134,10 +187,10 @@ def http(url, data=None, headers=None, timeout=UPSTREAM_TIMEOUT):
     if data is not None:
         body = json.dumps(data).encode()
         hdrs["Content-Type"] = "application/json"
-    if not url.startswith("https://"):
-        raise ValueError("Only https is allowed")
+    if not safe_url(url, UPSTREAM_HOSTS):
+        raise ValueError("Only https on allowed platform hosts is allowed")
     req = urllib.request.Request(url, data=body, headers=hdrs)  # noqa: S310 - fixed https hosts
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+    with HTTP_OPENER.open(req, timeout=timeout) as resp:
         raw = resp.read(MAX_BODY + 1)
     if len(raw) > MAX_BODY:
         raise RuntimeError(f"Response from {urllib.parse.urlsplit(url).hostname} is too large")
@@ -195,31 +248,43 @@ class MakerWorld(Source):
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.pages, self.fetched = [], 0.0
+        self.pages, self.fetched = [], None
         self.cache = OrderedDict()
-        self.model_re = re.compile(re.escape(self.BASE) + "/" + self.LANG + r"/models/(\d+)-([^<]+)")
+        self.model_re = re.compile(re.escape(self.BASE) + "/" + re.escape(self.LANG) + r'/models/(\d+)-([^<"\s]+)')
 
     def sitemap_pages(self):
+        now = time.monotonic()
         with self.lock:
-            if self.pages and time.time() - self.fetched < DAY:
+            if self.pages and self.fetched is not None and now - self.fetched < DAY:
                 return self.pages
-        pages = [u for u in self.LOC_RE.findall(http(f"{self.BASE}/sitemaps/index.xml")) if "/sitemaps/models.xml" in u]
+        mw_host = frozenset(("makerworld.com",))
+        pages = [
+            u
+            for u in self.LOC_RE.findall(http(f"{self.BASE}/sitemaps/index.xml"))
+            if "/sitemaps/models.xml" in u and safe_url(u, mw_host)
+        ]
         if not pages:
             raise RuntimeError("Sitemap index contains no model pages")
         with self.lock:
-            self.pages, self.fetched = pages, time.time()
+            self.pages, self.fetched = pages, time.monotonic()
         return pages
 
     def models_from_page(self, url):
+        now = time.monotonic()
         with self.lock:
-            if url in self.cache:
-                self.cache.move_to_end(url)
-                return self.cache[url]
+            entry = self.cache.get(url)
+            if entry is not None:
+                models, cached_at = entry
+                if now - cached_at < DAY:
+                    self.cache.move_to_end(url)
+                    return models
+                del self.cache[url]
         models = [(int(i), s) for i, s in self.model_re.findall(http(url))]
-        with self.lock:
-            self.cache[url] = models
-            while len(self.cache) > 16:
-                self.cache.popitem(last=False)
+        if models:
+            with self.lock:
+                self.cache[url] = (models, time.monotonic())
+                while len(self.cache) > 16:
+                    self.cache.popitem(last=False)
         return models
 
     def details(self, mid, slug):
@@ -230,7 +295,7 @@ class MakerWorld(Source):
             if exc.code in (403, 404):
                 return None
             raise
-        if not data.get("id"):
+        if not isinstance(data, dict) or not data.get("id"):
             return None
         return {
             "id": str(mid),
@@ -282,15 +347,16 @@ class RandomIdSource(Source):
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.max_id = int(os.environ.get(self.key.upper() + "_MAX_ID", self.start_max))
-        self.probed = 0.0
+        self.max_id = max(1, int(os.environ.get(self.key.upper() + "_MAX_ID", self.start_max)))
+        self.next_probe = 0.0
 
     def exists(self, mid):
         """Return the model dict, or None if the ID does not exist."""
         raise NotImplementedError
 
     def probe_max(self):
-        hi = self.max_id
+        with self.lock:
+            hi = self.max_id
         # probe upwards while there are hits (at most 20 steps)
         for _ in range(20):
             cand = hi + self.step
@@ -303,16 +369,21 @@ class RandomIdSource(Source):
 
     def probe_in_background(self):
         """Probe the upper bound at most once a day, without delaying the roll."""
+        now = time.monotonic()
         with self.lock:
-            if time.time() - self.probed < DAY:
+            if now < self.next_probe:
                 return
-            self.probed = time.time()
+            # Retry after 15 minutes if probing fails; extended to DAY on success
+            self.next_probe = now + 900
 
         def run():
             try:
                 self.probe_max()
             except Exception as exc:
                 log.warning("%s: upper bound not probed: %s", self.key, exc)
+            else:
+                with self.lock:
+                    self.next_probe = time.monotonic() + DAY
 
         threading.Thread(target=run, name=f"probe-{self.key}", daemon=True).start()
 
@@ -322,7 +393,9 @@ class RandomIdSource(Source):
         for _ in range(self.attempts):
             if time.monotonic() > deadline:
                 break
-            model = self.exists(random.randint(1, self.max_id))
+            with self.lock:
+                upper = self.max_id
+            model = self.exists(random.randint(1, upper))
             if model and passes(model, free, safe):
                 return model
         raise RuntimeError("No matching model found after several attempts")
@@ -336,8 +409,9 @@ class Printables(RandomIdSource):
     QUERY = '{ print(id: "%d") { id name slug nsfw price premium image { filePath } user { publicUsername } } }'
 
     def exists(self, mid):
-        data = json.loads(http(self.API, {"query": self.QUERY % mid})).get("data", {}).get("print")
-        if not data:
+        payload = json.loads(http(self.API, {"query": self.QUERY % mid}))
+        data = (payload.get("data") or {}).get("print") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
             return None
         img = data.get("image") or {}
         image = None
@@ -345,7 +419,7 @@ class Printables(RandomIdSource):
             image = "https://media.printables.com/" + img["filePath"]
         return {
             "id": data["id"],
-            "title": data["name"],
+            "title": data.get("name") or "",
             "image": image,
             "creator": (data.get("user") or {}).get("publicUsername"),
             "url": f"https://www.printables.com/model/{data['id']}-{data['slug']}",
@@ -374,11 +448,11 @@ class Thingiverse(RandomIdSource):
                 return None
             raise
         data = json.loads(raw)
-        if not data.get("public_url"):
+        if not isinstance(data, dict) or not data.get("public_url"):
             return None
         return {
-            "id": str(data["id"]),
-            "title": data["name"],
+            "id": str(data.get("id", mid)),
+            "title": data.get("name") or "",
             "image": data.get("thumbnail"),
             "creator": (data.get("creator") or {}).get("name"),
             "url": data["public_url"],
@@ -428,7 +502,7 @@ class Cults(Source):
         self.lock = threading.Lock()
         self.pools = {False: [], True: []}  # not shown yet; key: free models only?
         self.used = {False: [], True: []}  # already shown, used again only when nothing new is left
-        self.last_call = 0.0
+        self.last_call = None
         self.paused_until = 0.0
         self.fill_lock = threading.Lock()  # only one refill at a time
 
@@ -440,7 +514,7 @@ class Cults(Source):
             after = random.randint(self.START, int(time.time()) - self.WINDOW)
             variables[f"a{i}"], variables[f"b{i}"] = iso(after), iso(after + self.WINDOW)
         with self.lock:
-            self.last_call = time.time()
+            self.last_call = time.monotonic()
         raw = http(self.API, {"query": self.QUERY, "variables": variables}, headers={"Authorization": f"Basic {auth}"})
         data = json.loads(raw)
         if data.get("errors"):
@@ -449,7 +523,7 @@ class Cults(Source):
         batch = [
             {
                 "id": c["url"].rstrip("/").rsplit("/", 1)[-1],
-                "title": c["name"],
+                "title": c.get("name") or "",
                 "image": c.get("illustrationImageUrl"),
                 "creator": (c.get("creator") or {}).get("nick"),
                 "url": c["url"],
@@ -457,7 +531,7 @@ class Cults(Source):
                 "_paid": bool((c.get("price") or {}).get("cents")),
             }
             for c in items
-            if c.get("url")
+            if isinstance(c, dict) and c.get("url")
         ]
         with self.lock:
             pool = self.pools[free]
@@ -486,9 +560,9 @@ class Cults(Source):
 
     def random(self, free=False, safe=True):
         known = self.candidates(free, safe) or self.candidates(free, safe, used=True)
-        now = time.time()
+        now = time.monotonic()
         with self.lock:
-            since = now - self.last_call
+            since = float("inf") if self.last_call is None else now - self.last_call
             paused = now < self.paused_until
         # Refill when nothing is known yet (not more often than EMPTY_INTERVAL) or MIN_INTERVAL
         # has passed. Never during a pause after an error, and only one request refills at a
@@ -508,7 +582,7 @@ class Cults(Source):
                         break
             except Exception as exc:
                 with self.lock:
-                    self.paused_until = time.time() + self.BACKOFF
+                    self.paused_until = time.monotonic() + self.BACKOFF
                 log.warning("cults: refill failed, pausing %ss: %s", self.BACKOFF, exc)
             finally:
                 self.fill_lock.release()
@@ -527,22 +601,26 @@ SOURCES = OrderedDict((s.key, s) for s in (MakerWorld(), Printables(), Cults(), 
 class RateLimiter:
     """Simple window per client: at most N rolls per minute."""
 
+    MAX_CLIENTS = 10_000
+
     def __init__(self, per_minute):
-        self.per_minute = per_minute
+        self.per_minute = max(1, per_minute)
         self.lock = threading.Lock()
-        self.hits = {}
+        self.hits = OrderedDict()
 
     def allow(self, client):
-        now = time.time()
+        now = time.monotonic()
         with self.lock:
-            if len(self.hits) > 10_000:  # limit memory
-                self.hits = {k: v for k, v in self.hits.items() if v and v[-1] > now - 60}
             times = [t for t in self.hits.get(client, []) if t > now - 60]
             if len(times) >= self.per_minute:
                 self.hits[client] = times
+                self.hits.move_to_end(client)
                 return False
             times.append(now)
             self.hits[client] = times
+            self.hits.move_to_end(client)
+            while len(self.hits) > self.MAX_CLIENTS:
+                self.hits.popitem(last=False)
             return True
 
 
@@ -582,6 +660,7 @@ SECURITY_HEADERS = {
 class Handler(BaseHTTPRequestHandler):
     server_version = "PrintRoulette"
     sys_version = ""
+    timeout = 10
 
     def log_message(self, fmt, *args):
         pass
@@ -598,8 +677,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def public_url(self):
         """PUBLIC_URL, or the address the page was requested under (for link previews)."""
-        if PUBLIC_URL:
-            return PUBLIC_URL
+        explicit = safe_public_url(PUBLIC_URL)
+        if explicit:
+            return explicit
         return derive_public_url(
             self.headers.get("X-Forwarded-Host") if TRUST_PROXY else None,
             self.headers.get("X-Forwarded-Proto") if TRUST_PROXY else None,
@@ -621,6 +701,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj).encode(), "application/json; charset=utf-8", extra=extra)
 
     def do_HEAD(self):
+        path = urllib.parse.unquote(self.path.partition("?")[0])
+        if path == "/api/random":
+            self._send(405, b"", "text/plain", extra={"Allow": "GET"})
+            return
         self.do_GET()
 
     def do_GET(self):
@@ -630,7 +714,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, [s.info() for s in SOURCES.values()])
             return
         if path == "/api/random":
-            params = urllib.parse.parse_qs(query, max_num_fields=5)
+            try:
+                params = urllib.parse.parse_qs(query, max_num_fields=5)
+            except ValueError:
+                self._json(400, {"code": "invalid_request", "error": "Invalid query"})
+                return
             src = SOURCES.get((params.get("source") or ["makerworld"])[0])
             # Errors carry a code that the page translates into the chosen language
             if not src:
@@ -686,8 +774,14 @@ class Handler(BaseHTTPRequestHandler):
                 body = re.sub(rb"<!--source-->.*?<!--/source-->", b"", body, flags=re.S)
             body = body.replace(b"__PUBLIC_URL__", self.public_url().encode())
         # Without PUBLIC_URL the page contains the requested host, so shared caches must not keep it
-        cache = "private, max-age=300" if file.endswith(".html") and not PUBLIC_URL else "public, max-age=300"
+        private = file.endswith(".html") and not safe_public_url(PUBLIC_URL)
+        cache = "private, max-age=300" if private else "public, max-age=300"
         self._send(200, body, ctype, cache)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
 
 
 if __name__ == "__main__":
@@ -696,4 +790,15 @@ if __name__ == "__main__":
         raise SystemExit(0)
     active = ", ".join(s.name for s in SOURCES.values() if s.enabled)
     log.info("Print Roulette listening on port %s; active sources: %s", PORT, active)
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    server = Server(("0.0.0.0", PORT), Handler)
+
+    def _shutdown(_signum, _frame):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

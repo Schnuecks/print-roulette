@@ -1,15 +1,15 @@
 name: ZAP
 
-# Passiver Sicherheits-Scan mit OWASP ZAP (Baseline): baut das Image, startet die App ohne
-# Konfiguration und prüft alles, was ohne Anmeldung erreichbar ist (Header, Cookies, CSP,
-# Informationslecks). Greift nicht aktiv an. Funde landen als Issue, der Lauf bricht nicht ab.
-# Bewusst akzeptierte Meldungen stehen in .zap/rules.tsv.
+# Passive security scan with OWASP ZAP (Baseline): builds the image, starts the app without
+# configuration and checks everything reachable without sign-in (headers, cookies, CSP,
+# information leaks). Does not actively attack. Findings are opened as an issue; the run does
+# not fail. Deliberately accepted alerts are listed in .zap/rules.tsv.
 
 on:
   pull_request:
     paths-ignore: ["**.md", "docs/**", "LICENSE", ".github/ISSUE_TEMPLATE/**"]
   schedule:
-    - cron: "17 4 * * 1"   # montags früh, fängt auch neue ZAP-Regeln ab
+    - cron: "17 4 * * 1" # Monday early, also catches new ZAP rules
   workflow_dispatch:
 
 permissions:
@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Image bauen und App starten
+      - name: Build image and start app
         run: |
           docker build -t print-roulette:zap .
           docker run -d --name app -p 8080:8080 print-roulette:zap
@@ -38,8 +38,8 @@ jobs:
           cmd_options: "-a"
           fail_action: false
           allow_issue_writing: ${{ github.event_name != 'pull_request' }}
-          issue_title: "ZAP Baseline: Funde"
+          issue_title: "ZAP Baseline: findings"
 
-      - name: Log der App bei Fehlern
+      - name: App logs on failure
         if: failure()
         run: docker logs app

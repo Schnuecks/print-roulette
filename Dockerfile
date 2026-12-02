@@ -1,7 +1,7 @@
 # Pinned to the digest of the multi-platform index; Dependabot keeps it current
 FROM mirror.gcr.io/library/python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
-# pip is not needed at runtime; its vendored packages (urllib3, msgpack, …) only add findings
-RUN python -m pip uninstall -y -q pip && rm -rf /usr/local/lib/python3*/ensurepip
+# Apply Alpine security updates and remove pip; its vendored packages (urllib3, msgpack, …) only add findings
+RUN apk upgrade --no-cache && python -m pip uninstall -y -q pip && rm -rf /usr/local/lib/python3*/ensurepip
 WORKDIR /app
 COPY app.py .
 COPY static ./static

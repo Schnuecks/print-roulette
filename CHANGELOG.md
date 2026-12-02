@@ -2,6 +2,13 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## Unveröffentlicht
+
+- Härtung des Backends: HTTP-Weiterleitungen und MakerWorld-Sitemap-Links bleiben auf bekannte Plattform-Hosts beschränkt, Link- und Bild-Hosts werden getrennt geprüft, `HEAD /api/random` löst keinen Wurf mehr aus, ungültige Query-Strings ergeben sauber `400`, und der Server setzt ein Socket-Timeout sowie sauberes Beenden bei `SIGTERM`.
+- Stabilität: Robusterer Umgang mit leeren/fehlerhaften API-Antworten (MakerWorld, Printables, Thingiverse, Cults3D), Ablaufzeit für den MakerWorld-Seitencache, schnellere Wiederholung nach fehlgeschlagenem ID-Probe und fest begrenzter Speicher im Rate-Limiter.
+- Oberfläche: Die Leertaste löst keinen Wurf mehr aus, wenn das Sprachmenü, ein Button oder ein Link fokussiert ist; die Kartenfarbe verrät beim Drehen des Rads die Plattform nicht mehr vorab; besserer Kontrast für Fehlermeldungen im dunklen Modus und robustere Behandlung von Proxy-Fehlerseiten.
+- Docker & CI: Alpine-Sicherheitsupdates beim Image-Bau (`apk upgrade`) und angepasstes GHCR-Aufräumen für Multi-Arch-Images.
+
 ## 0.6.1
 
 - pip ist nicht mehr im Docker-Image. Die App braucht es zur Laufzeit nicht, und die darin mitgelieferten Pakete (urllib3, msgpack, setuptools) lösten Funde im Image-Scan aus.
