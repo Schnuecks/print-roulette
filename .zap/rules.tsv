@@ -1,10 +1,10 @@
-# Regeln für den ZAP-Baseline-Scan: <Regel-ID><TAB><IGNORE|WARN|FAIL><TAB>(<Name>)
-# Nur Fehlalarme oder bewusst so. IDs, die mehrere Meldungen abdecken (10055 CSP,
-# 90004 Cross-Origin), NICHT ignorieren, sondern beheben.
+# Rules for the ZAP baseline scan: <rule-id><TAB><IGNORE|WARN|FAIL><TAB>(<name>)
+# Only false positives or intentional behaviour. Do NOT ignore IDs that cover multiple alerts
+# (10055 CSP, 90004 Cross-Origin); fix those instead.
 
-# Sec-Fetch-* schickt der Browser in der Anfrage mit; ZAPs Anfragen haben sie nicht. Fehlalarm.
+# Sec-Fetch-* is sent by browsers on requests; ZAP's requests omit it. False positive.
 90005	IGNORE	(Sec-Fetch-* Header is Missing)
-# Nur Info zum Caching: statische Dateien sind bewusst cachebar.
+# Informational caching notice: static files are intentionally cacheable.
 10049	IGNORE	(Non-Storable / Storable Content)
-# ZAP sucht Wörter wie "user" oder "select" in JavaScript-Kommentaren; nichts Geheimes.
+# ZAP looks for words like "user" or "select" in JavaScript comments; nothing secret.
 10027	IGNORE	(Information Disclosure - Suspicious Comments)

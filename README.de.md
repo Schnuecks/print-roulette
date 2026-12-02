@@ -9,6 +9,8 @@
   <img src="https://img.shields.io/badge/dependencies-none-4C9A2A" alt="Keine Abhängigkeiten">
   <a href="https://github.com/Schnuecks/print-roulette/pkgs/container/print-roulette"><img src="https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white" alt="Docker ready"></a>
   <img src="https://img.shields.io/badge/platform-amd64%20%7C%20arm64-E4572E" alt="Plattform amd64 | arm64">
+  <a href="https://github.com/Schnuecks/print-roulette/actions/workflows/ci.yml"><img src="https://github.com/Schnuecks/print-roulette/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Schnuecks/print-roulette/actions/workflows/zap.yml"><img src="https://github.com/Schnuecks/print-roulette/actions/workflows/zap.yml/badge.svg" alt="ZAP-Scan"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-4C9A2A" alt="Lizenz AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/maintained-yes-4C9A2A" alt="Gepflegt">
 </p>
@@ -92,10 +94,8 @@ nötig).
 - **Thingiverse:** unter [thingiverse.com/developers](https://www.thingiverse.com/developers)
   eine App vom Typ „Web App“ anlegen und deren *App Token* verwenden.
 
-**Hinter einem Reverse Proxy mit eigenen Fehlerseiten** (z. B. einer Traefik-Middleware
-`errors`) nimm `/api/` davon aus. Die Seite liest die JSON-Fehlerantworten der API, um
-Meldungen in der gewählten Sprache anzuzeigen. Bei Traefik geht das mit einem zweiten Router
-für `PathPrefix(`/api/`)` ohne die Fehler-Middleware.
+**Hinter einem Reverse Proxy mit eigenen Fehlerseiten** nimm `/api/` davon aus. Die Seite liest
+die JSON-Fehlerantworten der API, um Meldungen in der gewählten Sprache anzuzeigen.
 
 Docker-Secrets werden mit den Rechten der Datei auf dem Host eingebunden. Kann der Container
 sie nicht lesen, starte ihn mit deinem Benutzer (`user: "1000:1000"`) oder mach die Dateien

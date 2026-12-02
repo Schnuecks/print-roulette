@@ -139,10 +139,11 @@ async function fetchModel(src) {
   if (fFree.checked) q.set('free', '1');
   if (!fSafe.checked) q.set('nsfw', '1');
   const r = await fetch('/api/random?' + q.toString());
-  const m = await r.json();
-  if (!r.ok) {
-    const err = new Error(m.error || r.statusText);
-    err.code = m.code;
+  let m = null;
+  try { m = await r.json(); } catch (e) { /* non-JSON error from a reverse proxy */ }
+  if (!r.ok || !m) {
+    const err = new Error((m && m.error) || r.statusText || String(r.status));
+    err.code = m && m.code;
     throw err;
   }
   return m;
@@ -156,7 +157,7 @@ async function roll(mode) {
   if (!src) return;
   lastMode = mode;
   setBusy(true);
-  setAccent(src.color);
+  if (mode !== 'wheel') setAccent(src.color);
   card.classList.remove('hit');
   setCard(() => card.replaceChildren(el('small', mode === 'wheel' ? t('spinning') : t('rollingOn', { name: src.name }))));
   // The result or the error only shows once the wheel has stopped
@@ -168,6 +169,7 @@ async function roll(mode) {
     remember(m);
   } catch (e) {
     await spin;
+    setAccent(src.color);
     showError(errorText(e, src));
   } finally {
     setBusy(false);
@@ -224,8 +226,8 @@ function renderResult(m, src) {
     let tries = 0;
     img.onerror = () => {
       // Cults and Thingiverse create preview images only on the first request
-      if (++tries > 3) { img.remove(); return; }
-      setTimeout(() => { img.src = image + '#' + tries; }, 3000 * tries);
+      if (!img.isConnected || ++tries > 3) { img.remove(); return; }
+      setTimeout(() => { if (img.isConnected) img.src = image + '#' + tries; }, 3000 * tries);
     };
     parts.push(img);
   }
@@ -285,7 +287,7 @@ function renderHistory() {
       b.appendChild(el('div', (h.sourceName || '?').charAt(0), { class: 'thumb' }));
     }
     b.appendChild(el('span', h.title || t('untitled')));
-    b.addEventListener('click', () => show(h, null));
+    b.addEventListener('click', () => { if (!busy) show(h, null); });
     return b;
   }));
 }
@@ -305,16 +307,19 @@ if (typeof savedFilters.safe === 'boolean') fSafe.checked = savedFilters.safe;
 spinBtn.addEventListener('click', () => roll('wheel'));
 
 document.addEventListener('keydown', e => {
-  if (e.code !== 'Space' || e.repeat) return;
+  if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (t && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName) || t.isContentEditable)) return;
   e.preventDefault();
   roll(lastMode || 'wheel');
 });
 
 /* ---------- Start ---------- */
 
-fetch('/api/sources').then(r => r.json()).then(list => {
+fetch('/api/sources').then(r => {
+  if (!r.ok) throw new Error(r.statusText || String(r.status));
+  return r.json();
+}).then(list => {
   sources = list.map(s => ({ ...s, color: safeColor(s.color), filters: s.filters || { free: false, nsfw: false } }));
   segments = sources.filter(s => s.enabled);
   buildWheel();

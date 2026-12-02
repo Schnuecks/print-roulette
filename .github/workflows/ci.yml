@@ -176,7 +176,8 @@ jobs:
         with:
           package-name: ${{ github.event.repository.name }}
           package-type: container
-          min-versions-to-keep: 5
+          # 5 multi-arch releases = 15 manifests (1 index + amd64 + arm64 each)
+          min-versions-to-keep: 15
 
   dependabot-merge:
     # Merges Dependabot pull requests for patch and minor updates once the checks passed.
