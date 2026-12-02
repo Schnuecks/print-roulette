@@ -2,7 +2,7 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
-## Unveröffentlicht
+## 0.6.2
 
 - Härtung des Backends: HTTP-Weiterleitungen und MakerWorld-Sitemap-Links bleiben auf bekannte Plattform-Hosts beschränkt, Link- und Bild-Hosts werden getrennt geprüft, `HEAD /api/random` löst keinen Wurf mehr aus, ungültige Query-Strings ergeben sauber `400`, und der Server setzt ein Socket-Timeout sowie sauberes Beenden bei `SIGTERM`.
 - Stabilität: Robusterer Umgang mit leeren/fehlerhaften API-Antworten (MakerWorld, Printables, Thingiverse, Cults3D), Ablaufzeit für den MakerWorld-Seitencache, schnellere Wiederholung nach fehlgeschlagenem ID-Probe und fest begrenzter Speicher im Rate-Limiter.
