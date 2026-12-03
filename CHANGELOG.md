@@ -2,6 +2,12 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.8.2
+
+- Besser für den ersten Besuch: Ein Untertitel sagt, worum es geht, und die Startkarte zeigt drei Schritte und erklärt die Spezialfelder.
+- Auf kleinen Bildschirmen scrollt die Seite nach dem Wurf zum Ergebnis.
+- Neuer Knopf „Noch mal“ unter der Karte, er wiederholt die letzte Wahl. Beim Würfeln dreht sich das gezeichnete Rad in der Karte mit.
+
 ## 0.8.1
 
 - Eine Legende unter dem Rad erklärt die Spezialfelder: 7 Jackpot, ? Joker, 0 Niete und ★ NASA.
