@@ -9,6 +9,7 @@ const fFree = $('f-free');
 const fSafe = $('f-safe');
 const fSpecial = $('f-special');
 const legend = $('legend');
+const againBtn = $('again');
 const historyBox = $('history-box');
 const historyList = $('history');
 const root = document.documentElement;
@@ -33,7 +34,7 @@ let segments = [];  // fields of the wheel: platforms and special fields, with s
 let rotation = 0;   // current rotation of the wheel in degrees
 let busy = false;
 let lastMode = null; // 'wheel' or the key of a source
-let renderCard = () => card.replaceChildren(el('small', t('start'))); // redraws the card in the current language
+let renderCard = renderIntro; // redraws the card in the current language
 
 /* ---------- Helpers ---------- */
 
@@ -75,6 +76,7 @@ function setAccent(color) {
 }
 
 function setBusy(state) {
+  againBtn.disabled = state;
   busy = state;
   spinBtn.disabled = state;
   fSpecial.disabled = state;
@@ -113,6 +115,7 @@ function layoutSegments() {
 function buildWheel() {
   layoutSegments();
   renderLegend();
+  if (card.classList.contains('intro')) renderCard();
   wheel.replaceChildren();
   for (const seg of segments) {
     const a0 = seg.start;
@@ -168,6 +171,16 @@ function starPoints(cx, cy) {
   }).join(' ');
 }
 
+function starIcon() {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '-11 -11 22 22');
+  svg.setAttribute('aria-hidden', 'true');
+  const star = document.createElementNS(SVG, 'polygon');
+  star.setAttribute('points', starPoints(0, 0));
+  svg.appendChild(star);
+  return svg;
+}
+
 // Explains the special fields below the wheel; a source like NASA can be rolled from here
 function renderLegend() {
   const specials = segments.filter(s => s.special);
@@ -179,13 +192,7 @@ function renderLegend() {
     if (seg.sign) {
       item.appendChild(el('b', seg.sign));
     } else {
-      const svg = document.createElementNS(SVG, 'svg');
-      svg.setAttribute('viewBox', '-11 -11 22 22');
-      svg.setAttribute('aria-hidden', 'true');
-      const star = document.createElementNS(SVG, 'polygon');
-      star.setAttribute('points', starPoints(0, 0));
-      svg.appendChild(star);
-      item.appendChild(svg);
+      item.appendChild(starIcon());
     }
     item.appendChild(el('span', seg.src ? seg.src.name : t(seg.key)));
     if (seg.src) {
@@ -247,6 +254,37 @@ async function fetchModel(src) {
   return m;
 }
 
+// First visit: what this page does and what the special fields mean
+function renderIntro() {
+  const steps = el('ol');
+  steps.append(...['step1', 'step2', 'step3'].map(key => el('li', t(key))));
+  const parts = [el('strong', t('start')), steps];
+  const specials = segments.filter(s => s.special);
+  if (specials.length) {
+    const list = el('dl');
+    for (const seg of specials) {
+      const sign = el('dt', seg.sign || null);
+      if (!seg.sign) sign.appendChild(starIcon());
+      list.append(sign, el('dd', seg.src ? seg.src.name + ': ' + t('specialModel') : t(seg.key) + ': ' + t(seg.key + 'Hint')));
+    }
+    parts.push(list);
+  }
+  card.replaceChildren(...parts);
+  card.classList.add('intro');
+}
+
+// On small screens the card lies below the fold: bring it into view once there is a result
+function revealCard() {
+  const box = card.getBoundingClientRect();
+  const visible = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);
+  if (visible >= Math.min(box.height, window.innerHeight) * 0.7) return;
+  card.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', block: 'start' });
+}
+
+function rollAgain() {
+  roll(segments.some(s => s.key === lastMode) ? lastMode : 'wheel');
+}
+
 function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
@@ -259,6 +297,7 @@ async function roll(mode) {
   setBusy(true);
   if (mode !== 'wheel') setAccent(seg.src.color);
   setCard(() => card.replaceChildren(el('small', mode === 'wheel' ? t('spinning') : t('rollingOn', { name: seg.src.name }))));
+  card.classList.add('rolling');
   // The result or the error only shows once the wheel has stopped
   const spin = spinTo(seg);
   try {
@@ -267,6 +306,8 @@ async function roll(mode) {
     else await rollModel(seg.src || pick(platforms), spin, seg.key === 'joker' ? 1 + Math.floor(Math.random() * JOKER_TASKS) : 0);
   } finally {
     setBusy(false);
+    againBtn.hidden = false;
+    revealCard();
   }
 }
 
@@ -334,7 +375,7 @@ function confetti() {
 }
 
 function setCard(render) {
-  card.classList.remove('hit', 'jackpot');
+  card.classList.remove('hit', 'jackpot', 'intro', 'rolling');
   renderCard = render;
   render();
 }
@@ -490,7 +531,11 @@ function renderHistory() {
       next.set(key, known);
       return known;
     }
-    const b = makeTile(h, () => { if (!busy) show(h, null); });
+    const b = makeTile(h, () => {
+      if (busy) return;
+      show(h, null);
+      revealCard();
+    });
     next.set(key, b);
     return b;
   }));
@@ -514,13 +559,14 @@ if (typeof savedFilters.special === 'boolean') fSpecial.checked = savedFilters.s
 fSpecial.addEventListener('change', buildWheel);
 
 spinBtn.addEventListener('click', () => roll('wheel'));
+againBtn.addEventListener('click', rollAgain);
 
 document.addEventListener('keydown', e => {
   if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
   if (t && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName) || t.isContentEditable)) return;
   e.preventDefault();
-  roll(segments.some(s => s.key === lastMode) ? lastMode : 'wheel');
+  rollAgain();
 });
 
 /* ---------- Start ---------- */

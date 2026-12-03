@@ -36,7 +36,7 @@ straight to its page, for the evenings when you want to print something but don'
   links to the original model page
 - **Filters** for free models only and for hiding NSFW content (on by default)
 - **History** of the last twelve rolls, stored only in your own browser
-- **Keyboard:** the space bar rolls again the same way as last time
+- **Roll again** the same way as last time, with the button below the card or the space bar
 - **Six languages:** English, German, French, Spanish, Italian and Dutch; the browser language is
   used by default, the choice is remembered
 - **No database, no login, no tracking:** nothing is stored on the server

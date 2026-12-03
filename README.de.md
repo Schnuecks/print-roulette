@@ -36,7 +36,7 @@ verlinkt direkt auf dessen Seite. Für die Abende, an denen du etwas drucken wil
   verlinkt auf die Originalseite des Modells
 - **Filter** für nur kostenlose Modelle und zum Ausblenden von NSFW-Inhalten (standardmäßig an)
 - **Verlauf** der letzten zwölf Würfe, nur im eigenen Browser gespeichert
-- **Tastatur:** die Leertaste würfelt noch mal wie zuletzt
+- **Noch mal würfeln** wie zuletzt, mit dem Knopf unter der Karte oder der Leertaste
 - **Sechs Sprachen:** Deutsch, Englisch, Französisch, Spanisch, Italienisch und Niederländisch;
   vorgegeben ist die Browsersprache, die Wahl merkt sich der Browser
 - **Keine Datenbank, kein Login, kein Tracking:** auf dem Server wird nichts gespeichert
