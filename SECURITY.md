@@ -21,7 +21,7 @@ Security fixes go into the latest release. Please update to it before reporting.
 Print Roulette is a small web server without accounts or a database. It fetches random
 models from the platforms and passes title, link and preview image on to the browser.
 
-- Only HTTPS links and images on known hosts of the four platforms reach the browser;
+- Only HTTPS links and images on known hosts of the platforms reach the browser;
   everything else is dropped.
 - The page uses a strict Content Security Policy without inline code and loads no scripts,
   styles or fonts from third parties.

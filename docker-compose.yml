@@ -14,3 +14,4 @@ services:
       # CULTS_USER: your-cults-nickname
       # CULTS_API_KEY_FILE: /run/secrets/cults_api_key
       # THINGIVERSE_TOKEN_FILE: /run/secrets/thingiverse_token
+      # MYMINIFACTORY_KEY_FILE: /run/secrets/myminifactory_key

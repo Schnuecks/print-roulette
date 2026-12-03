@@ -16,8 +16,8 @@
 </p>
 
 Spin the wheel and discover a random 3D print. Print Roulette picks a model from
-**MakerWorld**, **Printables**, **Cults3D** or **Thingiverse** and links straight to its page,
-for the evenings when you want to print something but don't know what.
+**MakerWorld**, **Printables**, **Cults3D**, **Thingiverse** or **MyMiniFactory** and links
+straight to its page, for the evenings when you want to print something but don't know what.
 
 <p align="center">
   <img src="docs/screenshots/desktop-dark.png" width="640" alt="Print Roulette with the prize wheel, a result and the history">
@@ -29,6 +29,9 @@ for the evenings when you want to print something but don't know what.
 
 - **Prize wheel** in the platform colours: spin for a random platform, or click a segment or
   button to roll on one platform directly
+- **Special fields** in gold, can be switched off: 7 is the jackpot (three models, pick one), ? is
+  the joker (a model with an extra task), 0 is a blank with a free spin, and the star is a
+  printable model from NASA
 - **Preview image, title and creator** wherever the platform provides them; every result
   links to the original model page
 - **Filters** for free models only and for hiding NSFW content (on by default)
@@ -49,6 +52,8 @@ for the evenings when you want to print something but don't know what.
 | Printables | public GraphQL API, random model ID | none | ✓ | ✓ |
 | Cults3D | official GraphQL API, five random weeks since 2014 | nickname + API key | ✓ | ✓ |
 | Thingiverse | official REST API, random model ID | app token | always free | ✓ |
+| MyMiniFactory | official REST API, random page of the search | API key | ✓ | – |
+| NASA (special field) | [public GitHub repository](https://github.com/nasa/NASA-3D-Resources) | none | always free | nothing to filter |
 
 Platforms without access are greyed out and left off the wheel.
 
@@ -69,15 +74,19 @@ services:
       CULTS_USER: your-cults-nickname
       CULTS_API_KEY_FILE: /run/secrets/cults_api_key
       THINGIVERSE_TOKEN_FILE: /run/secrets/thingiverse_token
+      MYMINIFACTORY_KEY_FILE: /run/secrets/myminifactory_key
     secrets:
       - cults_api_key
       - thingiverse_token
+      - myminifactory_key
 
 secrets:
   cults_api_key:
     file: ./secrets/cults_api_key.txt
   thingiverse_token:
     file: ./secrets/thingiverse_token.txt
+  myminifactory_key:
+    file: ./secrets/myminifactory_key.txt
 ```
 
 ```bash
@@ -93,6 +102,18 @@ needed).
   The username is your Cults nickname.
 - **Thingiverse:** create an app at [thingiverse.com/developers](https://www.thingiverse.com/developers)
   (type “Web App”) and use its *App Token*.
+- **MyMiniFactory:** log in, open the [developer page](https://www.myminifactory.com/pages/for-developers)
+  and register an app:
+  - *Name* and *client key*: anything, e.g. `Print Roulette` and `print_roulette`
+  - *Homepage URL* and *Redirect URI*: the address of your instance; the redirect is never used,
+    because Print Roulette has no login
+
+  Then **generate the API key in the app and switch it on**. It is a separate value: the client
+  key and the client secret do not work here (`401 Invalid API key`). Put the key into
+  `MYMINIFACTORY_KEY` or a file for `MYMINIFACTORY_KEY_FILE`. Please read the
+  [API guidelines](https://www.myminifactory.com/pages/api-guidelines) first.
+
+Leave out the variables and secrets of platforms you do not use.
 
 **Behind a reverse proxy with custom error pages**, leave `/api/` out of them. The page reads
 the JSON error responses of the API to show messages in the chosen language.
@@ -110,6 +131,7 @@ Every variable holding a credential can also be given as `NAME_FILE`, pointing t
 | `PUBLIC_URL` | – (from the request) | Public address for the link preview image, recommended. If empty, it is taken from the request (`Host`, behind a proxy `X-Forwarded-Host`/`-Proto`) |
 | `CULTS_USER`, `CULTS_API_KEY` | – | Cults3D access |
 | `THINGIVERSE_TOKEN` | – | Thingiverse app token |
+| `MYMINIFACTORY_KEY` | – | MyMiniFactory API key |
 | `MW_LANG` | `en` | Language of MakerWorld links (`en`, `de`, …) |
 | `RATE_PER_MINUTE` | `30` | Rolls per IP and minute |
 | `TRUST_PROXY` | `0` | Set `1` behind a reverse proxy: clients are then counted by `X-Forwarded-For` and the link preview uses `X-Forwarded-Host`/`-Proto` |
@@ -125,13 +147,15 @@ Every variable holding a credential can also be given as `NAME_FILE`, pointing t
   one request per roll for image, creator and filters.
 - Cults3D: at most one API call every three minutes, results are kept in a pool, well
   below the daily limit. Each model is shown once before the pool repeats itself.
+- MyMiniFactory: normally at most one API call per minute with 20 entries, kept in a pool as well.
+- NASA: the file list is loaded once a day.
 - Printables and Thingiverse: one request per roll, plus a short daily probe for new IDs.
 - Every request identifies itself with an honest user agent.
 
 ## Security
 
 - Links and images reach the browser only if they use HTTPS and point to known hosts of
-  the four platforms.
+  the platforms.
 - Strict Content Security Policy without inline code, plus the usual protective headers.
 - Rate limit per IP, responses from the platforms are capped at 8 MB, error details stay in
   the log.
