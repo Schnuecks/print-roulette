@@ -2,6 +2,14 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.7.1
+
+- Ergebniskarte im Stil des Rads: Das Bild reicht bis an den Rand, die Plattform steht als Plakette darauf, ein runder Pfeilknopf öffnet das Modell. Beim Start, beim Drehen und bei Fehlern steht der Text in einem fein gezeichneten Rad.
+- Bilder mit fast passendem Format füllen die Fläche (höchstens 15 % werden abgeschnitten), alle anderen bleiben vollständig und bekommen einen unscharfen Rand aus dem eigenen Bild.
+- „Zuletzt gewürfelt“ im selben Stil wie die Ergebniskarte.
+- Neue Proportionen: Auf breiten Bildschirmen (ab 1020 px) sind Rad und Bild etwa gleich hoch, auf dem Handy stehen die Plattform-Knöpfe in zwei gleichmäßigen Reihen.
+- „Drehen“ sitzt genau in der Mitte des Rads.
+
 ## 0.7.0
 
 - Neue Seitenaufteilung: Auf breiten Bildschirmen stehen Rad und Ergebnis nebeneinander, der Verlauf liegt in voller Breite darunter. Auf dem Handy ist das Rad etwas kleiner.
