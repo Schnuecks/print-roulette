@@ -2,6 +2,14 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.8.3
+
+- Bei einer Niete und während der Auswahl beim Jackpot verschwindet der Knopf „Noch mal“, dort stand er doppelt oder im Weg.
+- Die Startkarte wächst auf kleinen Bildschirmen mit, wenn eine größere Schrift eingestellt ist, statt Text abzuschneiden.
+- Bilder, die die Fläche ganz füllen, bekommen keine unscharfe Kopie mehr dahinter.
+- NASA: Während die Dateiliste neu geladen wird, bleiben die bekannten Modelle sofort verfügbar.
+- Die CSP und die Bildprüfung erlauben von `raw.githubusercontent.com` nur noch das NASA-Repository.
+
 ## 0.8.2
 
 - Besser für den ersten Besuch: Ein Untertitel sagt, worum es geht, und die Startkarte zeigt drei Schritte und erklärt die Spezialfelder.

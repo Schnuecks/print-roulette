@@ -296,8 +296,21 @@ class ContentSecurityPolicyTest(unittest.TestCase):
     def test_every_image_host_is_allowed_in_img_src(self):
         sources = self.directive("img-src")
         for host in app.IMAGE_HOSTS:
-            self.assertIn(f"https://{host}", sources)
-            self.assertEqual(app.safe_url(f"https://{host}/x.png"), f"https://{host}/x.png")
+            folder = app.IMAGE_PATHS.get(host, "")
+            self.assertIn(f"https://{host}{folder}", sources)
+            url = f"https://{host}{folder or '/'}x.png"
+            self.assertEqual(app.safe_image(url), url)
+
+    def test_shared_image_host_is_limited_to_a_folder(self):
+        self.assertNotIn("https://raw.githubusercontent.com", self.directive("img-src"))
+        base = "https://raw.githubusercontent.com"
+        for path in (
+            "/evil/repo/master/x.png",
+            "/nasa/NASA-3D-Resources-evil/x.png",
+            "/nasa/NASA-3D-Resources/../../evil/x.png",
+            "/nasa/NASA-3D-Resources/%2e%2e/%2E%2e/evil/x.png",
+        ):
+            self.assertIsNone(app.safe_image(base + path), path)
 
     def test_embedder_policy(self):
         self.assertEqual(app.SECURITY_HEADERS["Cross-Origin-Embedder-Policy"], "credentialless")
@@ -634,6 +647,49 @@ class NasaTest(unittest.TestCase):
         self.assertEqual(len(src.models), 1)
         self.assertTrue(model["image"].endswith("/3D%20Printing/Cassini/Cassini.png"))
         self.assertTrue(model["url"].endswith("/tree/master/3D%20Printing/Cassini"))
+
+    def test_old_list_stays_available_while_reloading(self):
+        src = app.Nasa()
+        old = {"id": "old", "title": "old", "image": None, "creator": "NASA", "url": "https://github.com/x"}
+        src.models = [old]
+        started, release = threading.Event(), threading.Event()
+
+        def slow(_url):
+            started.set()
+            release.wait(5)
+            return json.dumps({"tree": self.TREE})
+
+        with mock.patch.object(app, "http", side_effect=slow) as call:
+            loader = threading.Thread(target=src.random)
+            loader.start()
+            self.assertTrue(started.wait(5))
+            try:
+                self.assertEqual(src.random()["id"], "old")
+            finally:
+                release.set()
+                loader.join(5)
+            self.assertEqual(src.random()["id"], "Cassini")
+        self.assertEqual(call.call_count, 1)
+
+    def test_first_rolls_wait_for_one_call(self):
+        src = app.Nasa()
+        started, release, results = threading.Event(), threading.Event(), []
+
+        def slow(_url):
+            started.set()
+            release.wait(5)
+            return json.dumps({"tree": self.TREE})
+
+        with mock.patch.object(app, "http", side_effect=slow) as call:
+            rolls = [threading.Thread(target=lambda: results.append(src.random()["id"])) for _ in range(3)]
+            for thread in rolls:
+                thread.start()
+            self.assertTrue(started.wait(5))
+            release.set()
+            for thread in rolls:
+                thread.join(5)
+        self.assertEqual(results, ["Cassini"] * 3)
+        self.assertEqual(call.call_count, 1)
 
     def test_failure_pauses_calls(self):
         src = app.Nasa()

@@ -307,6 +307,8 @@ async function roll(mode) {
   } finally {
     setBusy(false);
     againBtn.hidden = false;
+    // The blank has its own button and the jackpot waits for a choice; the space stays reserved
+    againBtn.classList.toggle('off', card.matches('.blank, .jackpot'));
     revealCard();
   }
 }
@@ -357,6 +359,7 @@ async function rollBlank(spin) {
     again.addEventListener('click', () => roll('wheel'));
     card.replaceChildren(el('small', t('blank' + n)), again);
   });
+  card.classList.add('blank');
 }
 
 function confetti() {
@@ -375,7 +378,7 @@ function confetti() {
 }
 
 function setCard(render) {
-  card.classList.remove('hit', 'jackpot', 'intro', 'rolling');
+  card.classList.remove('hit', 'jackpot', 'blank', 'intro', 'rolling');
   renderCard = render;
   render();
 }
@@ -407,6 +410,7 @@ function filterNote(src) {
 }
 
 function show(m, src, task) {
+  againBtn.classList.remove('off');
   setCard(() => renderResult(m, src, task));
 }
 
@@ -438,10 +442,13 @@ function renderResult(m, src, task) {
     img.onload = () => {
       // Nearly the same aspect ratio: fill the area instead of leaving thin strips (crops 15 % at most)
       const ratio = (img.naturalWidth / img.naturalHeight) / (media.clientWidth / media.clientHeight);
-      if (Math.min(ratio, 1 / ratio) >= 0.85) img.classList.add('fill');
+      if (Math.min(ratio, 1 / ratio) >= 0.85) {
+        img.classList.add('fill');
+      } else {
+        // A blurred copy fills the space next to images with another aspect ratio
+        media.prepend(el('img', null, { class: 'backdrop', src: img.src, alt: '', 'aria-hidden': 'true', referrerpolicy: 'no-referrer' }));
+      }
       img.classList.add('loaded');
-      // A blurred copy fills the space next to images with another aspect ratio
-      media.prepend(el('img', null, { class: 'backdrop', src: img.src, alt: '', 'aria-hidden': 'true', referrerpolicy: 'no-referrer' }));
       img.onload = null;
     };
     img.onerror = () => {

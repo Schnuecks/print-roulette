@@ -16,7 +16,7 @@ import urllib.request
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-__version__ = "0.8.2"
+__version__ = "0.8.3"
 
 PORT = int(os.environ.get("PORT", "8080"))
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))
@@ -57,6 +57,8 @@ IMAGE_HOSTS = (
     "dl4.myminifactory.com",
     "raw.githubusercontent.com",
 )
+# Hosts that serve content of everyone: only this folder is allowed
+IMAGE_PATHS = {"raw.githubusercontent.com": "/nasa/NASA-3D-Resources/"}
 # Hosts of the model pages the result links to
 LINK_HOSTS = (
     "makerworld.com",
@@ -105,6 +107,18 @@ def safe_url(url, hosts=ALLOWED_HOSTS):
     return url
 
 
+def safe_image(url):
+    """Like safe_url for image hosts, limited to the folder in IMAGE_PATHS where one is set."""
+    url = safe_url(url, IMAGE_HOST_SET)
+    if not url:
+        return None
+    parts = urllib.parse.urlsplit(url)
+    folder = IMAGE_PATHS.get(parts.hostname)
+    if folder and (not parts.path.startswith(folder) or ".." in urllib.parse.unquote(parts.path).split("/")):
+        return None
+    return url
+
+
 def safe_source_url():
     """Only https links go into the footer; anything else hides the link."""
     if not SOURCE_URL or _has_control_or_space(SOURCE_URL) or any(c in SOURCE_URL for c in ('"', "'", "<", ">")):
@@ -144,7 +158,7 @@ def clean_model(model):
         "title": title,
         "creator": creator,
         "url": url,
-        "image": safe_url(model.get("image"), IMAGE_HOST_SET),
+        "image": safe_image(model.get("image")),
     }
 
 
@@ -694,6 +708,7 @@ class Nasa(Source):
         self.lock = threading.Lock()
         self.models = []
         self.next_load = float("-inf")
+        self.fill_lock = threading.Lock()  # only one reload at a time
 
     def parse(self, tree):
         folders = {}
@@ -723,18 +738,36 @@ class Nasa(Source):
             )
         return models
 
+    def load(self):
+        """Fetch the file list without holding the lock, so rolls can use the old list meanwhile."""
+        pause = self.RETRY
+        try:
+            data = json.loads(http(f"https://api.github.com/repos/{self.REPO}/git/trees/master?recursive=1"))
+            models = self.parse(data["tree"])
+            if models:
+                pause = DAY
+                with self.lock:
+                    self.models = models
+        except Exception as exc:
+            log.warning("nasa: file list not loaded: %s", exc)
+        with self.lock:
+            self.next_load = time.monotonic() + pause
+
+    def due(self):
+        with self.lock:
+            return time.monotonic() >= self.next_load
+
     def random(self, free=False, safe=True):
         with self.lock:
-            if time.monotonic() >= self.next_load:
-                self.next_load = time.monotonic() + self.RETRY
-                try:
-                    data = json.loads(http(f"https://api.github.com/repos/{self.REPO}/git/trees/master?recursive=1"))
-                    models = self.parse(data["tree"])
-                    if models:
-                        self.models = models
-                        self.next_load = time.monotonic() + DAY
-                except Exception as exc:
-                    log.warning("nasa: file list not loaded: %s", exc)
+            known = bool(self.models)
+        # One roll reloads the list; the others use the old one, or wait if there is none yet
+        if self.due() and self.fill_lock.acquire(blocking=not known):
+            try:
+                if self.due():
+                    self.load()
+            finally:
+                self.fill_lock.release()
+        with self.lock:
             if not self.models:
                 raise RuntimeError("No NASA models available")
             return dict(random.choice(self.models))
@@ -787,7 +820,7 @@ STATIC_TYPES = {
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-    "img-src 'self' " + " ".join(f"https://{h}" for h in IMAGE_HOSTS) + "; "
+    "img-src 'self' " + " ".join(f"https://{h}{IMAGE_PATHS.get(h, '')}" for h in IMAGE_HOSTS) + "; "
     "font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; "
     "form-action 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
