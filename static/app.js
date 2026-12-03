@@ -219,17 +219,21 @@ function renderResult(m, src) {
   }
   const title = m.title || t('untitled');
   setAccent(m.color);
-  const parts = [el('span', m.sourceName, { class: 'badge' })];
+  // The image area always keeps its size; the letter shows until the image is there
+  const media = el('div', null, { class: 'media' });
+  media.appendChild(el('span', (m.sourceName || '?').charAt(0), { class: 'letter', 'aria-hidden': 'true' }));
+  const parts = [el('span', m.sourceName, { class: 'badge' }), media];
   const image = safeUrl(m.image);
   if (image) {
     const img = el('img', null, { src: image, alt: title, referrerpolicy: 'no-referrer' });
     let tries = 0;
+    img.onload = () => img.classList.add('loaded');
     img.onerror = () => {
       // Cults and Thingiverse create preview images only on the first request
       if (!img.isConnected || ++tries > 3) { img.remove(); return; }
       setTimeout(() => { if (img.isConnected) img.src = image + '#' + tries; }, 3000 * tries);
     };
-    parts.push(img);
+    media.appendChild(img);
   }
   parts.push(el('a', title, { class: 'title', href: url, target: '_blank', rel: 'noopener noreferrer' }));
   const opens = t('opens', { source: m.sourceName });
@@ -271,12 +275,22 @@ function remember(m) {
   list.unshift(entry);
   store(HISTORY_KEY, list.slice(0, HISTORY_MAX));
   renderHistory();
+  historyList.scrollLeft = 0;
 }
+
+let tiles = new Map(); // existing tiles are reused so that their images do not load again
 
 function renderHistory() {
   const list = getHistory();
+  const next = new Map();
   historyBox.hidden = list.length === 0;
   historyList.replaceChildren(...list.map(h => {
+    const key = JSON.stringify([h, t('untitled')]);
+    const known = tiles.get(key);
+    if (known) {
+      next.set(key, known);
+      return known;
+    }
     const b = el('button', null, { type: 'button', class: 'tile', title: (h.title || t('untitled')) + ' (' + h.sourceName + ')' });
     b.style.setProperty('--c', h.color);
     if (h.image) {
@@ -286,10 +300,13 @@ function renderHistory() {
     } else {
       b.appendChild(el('div', (h.sourceName || '?').charAt(0), { class: 'thumb' }));
     }
-    b.appendChild(el('span', h.title || t('untitled')));
+    b.appendChild(el('span', h.title || t('untitled'), { class: 'name' }));
+    b.appendChild(el('span', h.sourceName, { class: 'from' }));
     b.addEventListener('click', () => { if (!busy) show(h, null); });
+    next.set(key, b);
     return b;
   }));
+  tiles = next;
 }
 
 $('history-clear').addEventListener('click', () => {

@@ -2,6 +2,14 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.7.0
+
+- Neue Seitenaufteilung: Auf breiten Bildschirmen stehen Rad und Ergebnis nebeneinander, der Verlauf liegt in voller Breite darunter. Auf dem Handy ist das Rad etwas kleiner.
+- Die Seite springt nicht mehr: Die Ergebniskarte hat eine feste Höhe, der Platz für das Bild ist immer reserviert. Fehlt das Bild, steht dort der Anfangsbuchstabe der Plattform.
+- Vorschaubilder im Ergebnis werden vollständig gezeigt statt beschnitten, lange Titel enden nach zwei Zeilen.
+- „Zuletzt gewürfelt“ mit größeren Kacheln und Plattformnamen, auf dem Handy als Reihe zum Wischen. Vorhandene Kacheln laden ihre Bilder beim nächsten Wurf nicht neu.
+- Die Fußzeile zeigt die Version.
+
 ## 0.6.2
 
 - Härtung des Backends: HTTP-Weiterleitungen und MakerWorld-Sitemap-Links bleiben auf bekannte Plattform-Hosts beschränkt, Link- und Bild-Hosts werden getrennt geprüft, `HEAD /api/random` löst keinen Wurf mehr aus, ungültige Query-Strings ergeben sauber `400`, und der Server setzt ein Socket-Timeout sowie sauberes Beenden bei `SIGTERM`.

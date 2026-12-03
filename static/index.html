@@ -34,6 +34,8 @@
     <h1>Print <span>Roulette</span></h1>
   </header>
 
+  <div class="stage">
+  <div class="play">
   <div class="wheel-wrap" id="wheel-wrap">
     <svg class="wheel" id="wheel-svg" viewBox="0 0 300 300" role="img" aria-labelledby="wheel-title">
       <title id="wheel-title" data-i18n="wheelTitle">Wheel with the platforms</title>
@@ -50,8 +52,13 @@
     <label><input type="checkbox" id="f-safe" checked> <span data-i18n="safe">Hide NSFW</span></label>
   </div>
 
+  </div>
+
+  <div class="result">
   <div class="card" id="card" aria-live="polite"><small data-i18n="start">Spin the wheel or pick a platform.</small></div>
   <p class="hint" data-i18n="hint">Space bar: roll again</p>
+  </div>
+  </div>
 
   <section class="history" id="history-box" hidden>
     <div class="history-head">
@@ -63,7 +70,7 @@
 
   <footer>
     <p><span data-i18n="footer1">Independent hobby project.</span> <span data-i18n="footer2">Models and images belong to their platforms and creators.</span></p>
-    <!--source--><p><a href="__SOURCE_URL__" rel="noopener noreferrer" data-i18n="source">Source code on GitHub</a> · AGPL-3.0</p><!--/source-->
+    <p>Print Roulette __VERSION__<!--source--> · <a href="__SOURCE_URL__" rel="noopener noreferrer" data-i18n="source">Source code on GitHub</a> · AGPL-3.0<!--/source--></p>
   </footer>
 </main>
 <script src="/i18n.js" defer></script>
