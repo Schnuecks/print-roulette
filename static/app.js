@@ -8,6 +8,7 @@ const buttons = $('buttons');
 const fFree = $('f-free');
 const fSafe = $('f-safe');
 const fSpecial = $('f-special');
+const legend = $('legend');
 const historyBox = $('history-box');
 const historyList = $('history');
 const root = document.documentElement;
@@ -77,6 +78,7 @@ function setBusy(state) {
   busy = state;
   spinBtn.disabled = state;
   fSpecial.disabled = state;
+  legend.querySelectorAll('button').forEach(b => { b.disabled = state; });
   buttons.querySelectorAll('button').forEach(b => { b.disabled = state || b.dataset.off === '1'; });
 }
 
@@ -110,6 +112,7 @@ function layoutSegments() {
 
 function buildWheel() {
   layoutSegments();
+  renderLegend();
   wheel.replaceChildren();
   for (const seg of segments) {
     const a0 = seg.start;
@@ -127,8 +130,8 @@ function buildWheel() {
     const name = seg.src ? seg.src.name : t(seg.key);
     if (seg.special) shape.setAttribute('class', 'special');
     else shape.setAttribute('fill', safeColor(seg.src.color));
-    // Special fields are luck only: a click on them spins the wheel
-    shape.addEventListener('click', () => roll(seg.special ? 'wheel' : seg.key));
+    // Jackpot, joker and blank are luck only: a click on them spins the wheel
+    shape.addEventListener('click', () => roll(seg.src ? seg.key : 'wheel'));
     const title = document.createElementNS(SVG, 'title');
     title.textContent = name;
     shape.appendChild(title);
@@ -139,8 +142,7 @@ function buildWheel() {
     if (seg.special && !seg.sign) {
       const star = document.createElementNS(SVG, 'polygon');
       star.setAttribute('class', 'sign');
-      star.setAttribute('points', Array.from({ length: 10 }, (_, i) => polar(i * 36, i % 2 ? 4.6 : 11)
-        .map((v, axis) => v - 150 + (axis ? ty : tx)).join(',')).join(' '));
+      star.setAttribute('points', starPoints(tx, ty));
       star.setAttribute('transform', `rotate(${mid} ${tx} ${ty})`);
       wheel.appendChild(star);
       continue;
@@ -157,6 +159,41 @@ function buildWheel() {
     label.textContent = seg.special ? seg.sign : name;
     wheel.appendChild(label);
   }
+}
+
+function starPoints(cx, cy) {
+  return Array.from({ length: 10 }, (_, i) => {
+    const [x, y] = polar(i * 36, i % 2 ? 4.6 : 11);
+    return `${x - 150 + cx},${y - 150 + cy}`;
+  }).join(' ');
+}
+
+// Explains the special fields below the wheel; a source like NASA can be rolled from here
+function renderLegend() {
+  const specials = segments.filter(s => s.special);
+  legend.hidden = !specials.length;
+  legend.replaceChildren(...specials.map(seg => {
+    const item = seg.src
+      ? el('button', null, { type: 'button', title: t('specialDirect', { name: seg.src.name }) })
+      : el('span', null, { title: t(seg.key + 'Hint') });
+    if (seg.sign) {
+      item.appendChild(el('b', seg.sign));
+    } else {
+      const svg = document.createElementNS(SVG, 'svg');
+      svg.setAttribute('viewBox', '-11 -11 22 22');
+      svg.setAttribute('aria-hidden', 'true');
+      const star = document.createElementNS(SVG, 'polygon');
+      star.setAttribute('points', starPoints(0, 0));
+      svg.appendChild(star);
+      item.appendChild(svg);
+    }
+    item.appendChild(el('span', seg.src ? seg.src.name : t(seg.key)));
+    if (seg.src) {
+      item.disabled = busy;
+      item.addEventListener('click', () => roll(seg.key));
+    }
+    return item;
+  }));
 }
 
 function segmentAt(angle) {
@@ -483,7 +520,7 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   if (t && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName) || t.isContentEditable)) return;
   e.preventDefault();
-  roll(lastMode || 'wheel');
+  roll(segments.some(s => s.key === lastMode) ? lastMode : 'wheel');
 });
 
 /* ---------- Start ---------- */

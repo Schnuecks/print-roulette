@@ -31,7 +31,7 @@ straight to its page, for the evenings when you want to print something but don'
   button to roll on one platform directly
 - **Special fields** in gold, can be switched off: 7 is the jackpot (three models, pick one), ? is
   the joker (a model with an extra task), 0 is a blank with a free spin, and the star is a
-  printable model from NASA
+  printable model from NASA (can also be rolled directly); a legend below the wheel explains them
 - **Preview image, title and creator** wherever the platform provides them; every result
   links to the original model page
 - **Filters** for free models only and for hiding NSFW content (on by default)

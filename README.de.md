@@ -31,7 +31,7 @@ verlinkt direkt auf dessen Seite. Für die Abende, an denen du etwas drucken wil
   auf ein Segment oder einen Button gezielt auf einer Plattform würfeln
 - **Spezialfelder** in Gold, abschaltbar: 7 ist der Jackpot (drei Modelle, such dir eins aus), ? der
   Joker (ein Modell mit Zusatzaufgabe), 0 die Niete mit Freidreh, und der Stern ein druckbares
-  Modell der NASA
+  Modell der NASA (auch direkt würfelbar); eine Legende unter dem Rad erklärt sie
 - **Vorschaubild, Titel und Ersteller,** soweit die Plattform sie liefert; jeder Treffer
   verlinkt auf die Originalseite des Modells
 - **Filter** für nur kostenlose Modelle und zum Ausblenden von NSFW-Inhalten (standardmäßig an)
