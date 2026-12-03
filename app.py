@@ -1,4 +1,4 @@
-"""Print Roulette: random 3D models from MakerWorld, Printables, Cults3D and Thingiverse."""
+"""Print Roulette: random 3D models from MakerWorld, Printables, Cults3D, Thingiverse and MyMiniFactory."""
 
 import base64
 import json
@@ -16,7 +16,7 @@ import urllib.request
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-__version__ = "0.7.1"
+__version__ = "0.8.0"
 
 PORT = int(os.environ.get("PORT", "8080"))
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))
@@ -52,6 +52,10 @@ IMAGE_HOSTS = (
     "fbi.cults3d.com",
     "cdn.thingiverse.com",
     "resize.thingiverse.com",
+    "assets.myminifactory.com",
+    "cdn2.myminifactory.com",
+    "dl4.myminifactory.com",
+    "raw.githubusercontent.com",
 )
 # Hosts of the model pages the result links to
 LINK_HOSTS = (
@@ -59,6 +63,8 @@ LINK_HOSTS = (
     "www.printables.com",
     "cults3d.com",
     "www.thingiverse.com",
+    "www.myminifactory.com",
+    "github.com",
 )
 # Hosts the server itself may contact (including redirects)
 UPSTREAM_HOSTS = frozenset(
@@ -67,6 +73,8 @@ UPSTREAM_HOSTS = frozenset(
         "api.printables.com",
         "cults3d.com",
         "api.thingiverse.com",
+        "www.myminifactory.com",
+        "api.github.com",
     )
 )
 IMAGE_HOST_SET = frozenset(IMAGE_HOSTS)
@@ -210,6 +218,7 @@ class Source:
     # Which filters the source can check
     can_free = False
     can_nsfw = False
+    special = False  # only a special field on the wheel, no platform of its own
 
     def info(self):
         return {
@@ -219,6 +228,7 @@ class Source:
             "enabled": self.enabled,
             "reason": self.reason,
             "filters": {"free": self.can_free, "nsfw": self.can_nsfw},
+            "special": self.special,
         }
 
     def random(self, free=False, safe=True):
@@ -461,9 +471,6 @@ class Thingiverse(RandomIdSource):
         }
 
 
-# -------------------------------------------------------------------- Cults3D
-
-
 def weeks_query(weeks, per_week, fields):
     """One GraphQL query with a creationsBatch for each week, named w0, w1, …"""
     params = ", ".join(f"$a{i}: ISO8601DateTime, $b{i}: ISO8601DateTime" for i in range(weeks))
@@ -475,30 +482,16 @@ def weeks_query(weeks, per_week, fields):
     return f"query($free: Boolean, {params}) {{ {batches} }}"
 
 
-class Cults(Source):
-    """Official API. Rolls several random weeks since 2014 in one call and keeps the results in a
-    pool; a model leaves the pool once it was shown, so rolls in a row do not repeat."""
+class PoolSource(Source):
+    """Keeps the results of one API call in a pool; a model leaves the pool once it was shown, so
+    rolls in a row do not repeat."""
 
-    key, name, color = "cults", "Cults3D", "#822EF5"
-    can_free = can_nsfw = True
-    API = "https://cults3d.com/graphql"
-    WEEKS = 5  # weeks per API call; one week alone is often a series by the same creator
-    PER_WEEK = 10
-    FIELDS = (
-        "name(locale: EN) url(locale: EN) illustrationImageUrl safe price(currency: EUR) { cents } creator { nick }"
-    )
-    QUERY = weeks_query(WEEKS, PER_WEEK, FIELDS)
-    START = 1388534400  # 2014-01-01, launch of Cults
-    WINDOW = 7 * DAY
     POOL_MAX = 500
-    MIN_INTERVAL = 180  # seconds between two API calls, keeps well below the daily limit (about 500)
+    MIN_INTERVAL = 180  # seconds between two API calls
     EMPTY_INTERVAL = 15  # an empty pool may be refilled sooner, but not on every request
     BACKOFF = 120  # pause after a failed API call
 
     def __init__(self):
-        self.user, self.apikey = secret("CULTS_USER"), secret("CULTS_API_KEY")
-        if not (self.user and self.apikey):
-            self.enabled, self.reason = False, "No API key (CULTS_USER / CULTS_API_KEY) configured"
         self.lock = threading.Lock()
         self.pools = {False: [], True: []}  # not shown yet; key: free models only?
         self.used = {False: [], True: []}  # already shown, used again only when nothing new is left
@@ -507,32 +500,10 @@ class Cults(Source):
         self.fill_lock = threading.Lock()  # only one refill at a time
 
     def fill(self, free):
-        auth = base64.b64encode(f"{self.user}:{self.apikey}".encode()).decode()
-        iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
-        variables = {"free": free}
-        for i in range(self.WEEKS):
-            after = random.randint(self.START, int(time.time()) - self.WINDOW)
-            variables[f"a{i}"], variables[f"b{i}"] = iso(after), iso(after + self.WINDOW)
-        with self.lock:
-            self.last_call = time.monotonic()
-        raw = http(self.API, {"query": self.QUERY, "variables": variables}, headers={"Authorization": f"Basic {auth}"})
-        data = json.loads(raw)
-        if data.get("errors"):
-            raise RuntimeError(data["errors"][0].get("message", "Cults API error"))
-        items = [c for week in (data.get("data") or {}).values() for c in ((week or {}).get("results") or [])]
-        batch = [
-            {
-                "id": c["url"].rstrip("/").rsplit("/", 1)[-1],
-                "title": c.get("name") or "",
-                "image": c.get("illustrationImageUrl"),
-                "creator": (c.get("creator") or {}).get("nick"),
-                "url": c["url"],
-                "_nsfw": not c.get("safe", True),
-                "_paid": bool((c.get("price") or {}).get("cents")),
-            }
-            for c in items
-            if isinstance(c, dict) and c.get("url")
-        ]
+        """Make one API call and hand the models to add()."""
+        raise NotImplementedError
+
+    def add(self, free, batch):
         with self.lock:
             pool = self.pools[free]
             known = {m["url"] for m in pool + self.used[free]}
@@ -583,7 +554,7 @@ class Cults(Source):
             except Exception as exc:
                 with self.lock:
                     self.paused_until = time.monotonic() + self.BACKOFF
-                log.warning("cults: refill failed, pausing %ss: %s", self.BACKOFF, exc)
+                log.warning("%s: refill failed, pausing %ss: %s", self.key, self.BACKOFF, exc)
             finally:
                 self.fill_lock.release()
         model = self.take(free, safe)
@@ -592,7 +563,184 @@ class Cults(Source):
         return model
 
 
-SOURCES = OrderedDict((s.key, s) for s in (MakerWorld(), Printables(), Cults(), Thingiverse()))
+# -------------------------------------------------------------------- Cults3D
+
+
+class Cults(PoolSource):
+    """Official API. Rolls several random weeks since 2014 in one call, see PoolSource."""
+
+    key, name, color = "cults", "Cults3D", "#822EF5"
+    can_free = can_nsfw = True
+    API = "https://cults3d.com/graphql"
+    WEEKS = 5  # weeks per API call; one week alone is often a series by the same creator
+    PER_WEEK = 10
+    FIELDS = (
+        "name(locale: EN) url(locale: EN) illustrationImageUrl safe price(currency: EUR) { cents } creator { nick }"
+    )
+    QUERY = weeks_query(WEEKS, PER_WEEK, FIELDS)
+    START = 1388534400  # 2014-01-01, launch of Cults
+    WINDOW = 7 * DAY
+    MIN_INTERVAL = 180  # keeps well below the daily limit (about 500)
+
+    def __init__(self):
+        super().__init__()
+        self.user, self.apikey = secret("CULTS_USER"), secret("CULTS_API_KEY")
+        if not (self.user and self.apikey):
+            self.enabled, self.reason = False, "No API key (CULTS_USER / CULTS_API_KEY) configured"
+
+    def fill(self, free):
+        auth = base64.b64encode(f"{self.user}:{self.apikey}".encode()).decode()
+        iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
+        variables = {"free": free}
+        for i in range(self.WEEKS):
+            after = random.randint(self.START, int(time.time()) - self.WINDOW)
+            variables[f"a{i}"], variables[f"b{i}"] = iso(after), iso(after + self.WINDOW)
+        with self.lock:
+            self.last_call = time.monotonic()
+        raw = http(self.API, {"query": self.QUERY, "variables": variables}, headers={"Authorization": f"Basic {auth}"})
+        data = json.loads(raw)
+        if data.get("errors"):
+            raise RuntimeError(data["errors"][0].get("message", "Cults API error"))
+        items = [c for week in (data.get("data") or {}).values() for c in ((week or {}).get("results") or [])]
+        batch = [
+            {
+                "id": c["url"].rstrip("/").rsplit("/", 1)[-1],
+                "title": c.get("name") or "",
+                "image": c.get("illustrationImageUrl"),
+                "creator": (c.get("creator") or {}).get("nick"),
+                "url": c["url"],
+                "_nsfw": not c.get("safe", True),
+                "_paid": bool((c.get("price") or {}).get("cents")),
+            }
+            for c in items
+            if isinstance(c, dict) and c.get("url")
+        ]
+        return self.add(free, batch)
+
+
+# -------------------------------------------------------------- MyMiniFactory
+
+
+class MyMiniFactory(PoolSource):
+    """Official API with an API key. Rolls a random page of the whole search, see PoolSource."""
+
+    key, name, color = "myminifactory", "MyMiniFactory", "#D6336C"
+    can_free = True  # the API has no mark for NSFW content
+    BASE = "https://www.myminifactory.com"
+    PER_PAGE = 20
+    START_TOTAL = 500_000  # the real number comes with every answer
+    MIN_INTERVAL = 60
+
+    def __init__(self):
+        super().__init__()
+        self.apikey = secret("MYMINIFACTORY_KEY")
+        if not self.apikey:
+            self.enabled, self.reason = False, "No API key (MYMINIFACTORY_KEY) configured"
+        # The API cannot search for free models only, so both choices share one pool
+        self.pools[True], self.used[True] = self.pools[False], self.used[False]
+        self.total = self.START_TOTAL
+
+    def model(self, item):
+        """Return the model dict, or None for photos of prints, PDFs and hidden objects."""
+        url, title = item.get("url") or "", item.get("name") or ""
+        if not url.startswith(self.BASE + "/object/") or re.search(r"\bPDF\b", title, re.I):
+            return None
+        if item.get("status_name") != "approved" or item.get("visibility_name") != "public":
+            return None
+        images = [i for i in item.get("images") or [] if isinstance(i, dict)]
+        images.sort(key=lambda i: not i.get("is_primary"))
+        image = (images[0].get("standard") or {}).get("url") if images else None
+        return {
+            "id": item.get("id"),
+            "title": title,
+            # Some file names contain spaces
+            "image": urllib.parse.quote(image, safe=":/?&=%+,~@!$'()*;") if image else None,
+            "creator": (item.get("designer") or {}).get("name"),
+            "url": url,
+            "_nsfw": False,
+            "_paid": bool(item.get("price")),
+        }
+
+    def fill(self, free):
+        with self.lock:
+            self.last_call = time.monotonic()
+            page = random.randint(1, max(1, self.total // self.PER_PAGE))
+        query = urllib.parse.urlencode({"per_page": self.PER_PAGE, "page": page, "key": self.apikey})
+        data = json.loads(http(f"{self.BASE}/api/v2/search?{query}"))
+        items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise RuntimeError("Unexpected answer from the API")
+        if isinstance(data.get("total_count"), int) and data["total_count"] > 0:
+            with self.lock:
+                self.total = data["total_count"]
+        return self.add(free, [m for m in (self.model(i) for i in items if isinstance(i, dict)) if m])
+
+
+# ----------------------------------------------------------------------- NASA
+
+
+class Nasa(Source):
+    """Printable models from NASA's public GitHub repository. The file list is loaded once a day."""
+
+    key, name, color = "nasa", "NASA", "#0B3D91"
+    can_free = can_nsfw = True  # everything is free and suitable for everyone
+    special = True
+    REPO = "nasa/NASA-3D-Resources"
+    FOLDER = "3D Printing"
+    MAX_IMAGE = 5 * 1024 * 1024
+    RETRY = 900  # pause after a failed call; GitHub allows 60 calls per hour without login
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.models = []
+        self.next_load = float("-inf")
+
+    def parse(self, tree):
+        folders = {}
+        for entry in tree:
+            parts = str(entry.get("path", "")).split("/")
+            if entry.get("type") == "blob" and len(parts) == 3 and parts[0] == self.FOLDER:
+                folders.setdefault(parts[1], []).append((parts[2], entry.get("size") or 0))
+        models = []
+        for folder, files in sorted(folders.items()):
+            images = [
+                (not name.lower().startswith(folder.lower()), name)
+                for name, size in files
+                if name.lower().endswith((".png", ".jpg", ".jpeg")) and size <= self.MAX_IMAGE
+            ]
+            if not images or not any(name.lower().endswith(".stl") for name, _ in files):
+                continue
+            path = urllib.parse.quote(f"{self.FOLDER}/{folder}")
+            image = urllib.parse.quote(min(images)[1])
+            models.append(
+                {
+                    "id": folder,
+                    "title": folder,
+                    "image": f"https://raw.githubusercontent.com/{self.REPO}/master/{path}/{image}",
+                    "creator": "NASA",
+                    "url": f"https://github.com/{self.REPO}/tree/master/{path}",
+                }
+            )
+        return models
+
+    def random(self, free=False, safe=True):
+        with self.lock:
+            if time.monotonic() >= self.next_load:
+                self.next_load = time.monotonic() + self.RETRY
+                try:
+                    data = json.loads(http(f"https://api.github.com/repos/{self.REPO}/git/trees/master?recursive=1"))
+                    models = self.parse(data["tree"])
+                    if models:
+                        self.models = models
+                        self.next_load = time.monotonic() + DAY
+                except Exception as exc:
+                    log.warning("nasa: file list not loaded: %s", exc)
+            if not self.models:
+                raise RuntimeError("No NASA models available")
+            return dict(random.choice(self.models))
+
+
+SOURCES = OrderedDict((s.key, s) for s in (MakerWorld(), Printables(), Cults(), Thingiverse(), MyMiniFactory(), Nasa()))
 
 
 # ----------------------------------------------------------------- rate limit

@@ -2,6 +2,13 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.8.0
+
+- Spezialfelder im Rad, abschaltbar neben den Filtern: Jackpot (drei Modelle, eins aussuchen), Joker (Modell mit Zusatzaufgabe), Niete mit Freidreh und NASA (druckbare Modelle aus dem öffentlichen GitHub-Repository der NASA). Jedes Feld hat eine Chance von 5 %.
+- Neue Plattform MyMiniFactory über die offizielle API. Sie braucht einen API-Schlüssel (`MYMINIFACTORY_KEY`), ohne ihn bleibt sie ausgegraut. Wie man ihn bekommt, steht in der README.
+- Der Zeiger wippt, wenn eine Feldkante an ihm vorbeiläuft.
+- Die CSP erlaubt zusätzlich die Bild-Hosts von MyMiniFactory und `raw.githubusercontent.com`.
+
 ## 0.7.1
 
 - Ergebniskarte im Stil des Rads: Das Bild reicht bis an den Rand, die Plattform steht als Plakette darauf, ein runder Pfeilknopf öffnet das Modell. Beim Start, beim Drehen und bei Fehlern steht der Text in einem fein gezeichneten Rad.

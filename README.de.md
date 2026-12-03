@@ -16,8 +16,8 @@
 </p>
 
 Dreh am Rad und entdeck einen zufälligen 3D-Druck. Print Roulette wählt ein Modell von
-**MakerWorld**, **Printables**, **Cults3D** oder **Thingiverse** und verlinkt direkt auf
-dessen Seite. Für die Abende, an denen du etwas drucken willst, aber nicht weißt, was.
+**MakerWorld**, **Printables**, **Cults3D**, **Thingiverse** oder **MyMiniFactory** und
+verlinkt direkt auf dessen Seite. Für die Abende, an denen du etwas drucken willst, aber nicht weißt, was.
 
 <p align="center">
   <img src="docs/screenshots/desktop-dark.png" width="640" alt="Print Roulette mit Glücksrad, Treffer und Verlauf">
@@ -29,6 +29,9 @@ dessen Seite. Für die Abende, an denen du etwas drucken willst, aber nicht wei�
 
 - **Glücksrad** in den Plattformfarben: drehen für eine zufällige Plattform, oder per Klick
   auf ein Segment oder einen Button gezielt auf einer Plattform würfeln
+- **Spezialfelder** in Gold, abschaltbar: 7 ist der Jackpot (drei Modelle, such dir eins aus), ? der
+  Joker (ein Modell mit Zusatzaufgabe), 0 die Niete mit Freidreh, und der Stern ein druckbares
+  Modell der NASA
 - **Vorschaubild, Titel und Ersteller,** soweit die Plattform sie liefert; jeder Treffer
   verlinkt auf die Originalseite des Modells
 - **Filter** für nur kostenlose Modelle und zum Ausblenden von NSFW-Inhalten (standardmäßig an)
@@ -49,6 +52,8 @@ dessen Seite. Für die Abende, an denen du etwas drucken willst, aber nicht wei�
 | Printables | öffentliche GraphQL-API, zufällige Modell-ID | keiner | ✓ | ✓ |
 | Cults3D | offizielle GraphQL-API, fünf zufällige Wochen seit 2014 | Nickname + API-Schlüssel | ✓ | ✓ |
 | Thingiverse | offizielle REST-API, zufällige Modell-ID | App-Token | immer kostenlos | ✓ |
+| MyMiniFactory | offizielle REST-API, zufällige Seite der Suche | API-Schlüssel | ✓ | – |
+| NASA (Spezialfeld) | [öffentliches GitHub-Repository](https://github.com/nasa/NASA-3D-Resources) | keiner | immer kostenlos | nichts zu filtern |
 
 Plattformen ohne Zugang sind ausgegraut und fehlen auf dem Rad.
 
@@ -69,15 +74,19 @@ services:
       CULTS_USER: dein-cults-nickname
       CULTS_API_KEY_FILE: /run/secrets/cults_api_key
       THINGIVERSE_TOKEN_FILE: /run/secrets/thingiverse_token
+      MYMINIFACTORY_KEY_FILE: /run/secrets/myminifactory_key
     secrets:
       - cults_api_key
       - thingiverse_token
+      - myminifactory_key
 
 secrets:
   cults_api_key:
     file: ./secrets/cults_api_key.txt
   thingiverse_token:
     file: ./secrets/thingiverse_token.txt
+  myminifactory_key:
+    file: ./secrets/myminifactory_key.txt
 ```
 
 ```bash
@@ -93,6 +102,18 @@ nötig).
   schreibgeschützten API-Schlüssel anlegen. Der Benutzername ist dein Cults-Nickname.
 - **Thingiverse:** unter [thingiverse.com/developers](https://www.thingiverse.com/developers)
   eine App vom Typ „Web App“ anlegen und deren *App Token* verwenden.
+- **MyMiniFactory:** anmelden, die [Entwicklerseite](https://www.myminifactory.com/pages/for-developers)
+  öffnen und eine App registrieren:
+  - *Name* und *client key*: frei wählbar, z. B. `Print Roulette` und `print_roulette`
+  - *Homepage URL* und *Redirect URI*: die Adresse deiner Instanz; die Weiterleitung wird nie
+    benutzt, weil Print Roulette keinen Login hat
+
+  Danach in der App **den API Key erzeugen und einschalten**. Das ist ein eigener Wert: Client Key
+  und Client Secret funktionieren hier nicht (`401 Invalid API key`). Der Schlüssel kommt in
+  `MYMINIFACTORY_KEY` oder in eine Datei für `MYMINIFACTORY_KEY_FILE`. Lies vorher bitte die
+  [API-Richtlinien](https://www.myminifactory.com/pages/api-guidelines).
+
+Variablen und Secrets von Plattformen, die du nicht nutzt, lässt du weg.
 
 **Hinter einem Reverse Proxy mit eigenen Fehlerseiten** nimm `/api/` davon aus. Die Seite liest
 die JSON-Fehlerantworten der API, um Meldungen in der gewählten Sprache anzuzeigen.
@@ -111,6 +132,7 @@ Jede Variable mit einem Zugang kann auch als `NAME_FILE` auf eine Datei zeigen.
 | `PUBLIC_URL` | – (aus der Anfrage) | Öffentliche Adresse für das Vorschaubild geteilter Links, empfohlen. Leer: wird aus der Anfrage genommen (`Host`, hinter einem Proxy `X-Forwarded-Host`/`-Proto`) |
 | `CULTS_USER`, `CULTS_API_KEY` | – | Zugang zu Cults3D |
 | `THINGIVERSE_TOKEN` | – | App-Token für Thingiverse |
+| `MYMINIFACTORY_KEY` | – | API-Schlüssel für MyMiniFactory |
 | `MW_LANG` | `en` | Sprache der MakerWorld-Links (`en`, `de`, …) |
 | `RATE_PER_MINUTE` | `30` | Würfe pro IP und Minute |
 | `TRUST_PROXY` | `0` | Hinter einem Reverse Proxy `1`: Clients werden dann nach `X-Forwarded-For` gezählt, das Vorschaubild nutzt `X-Forwarded-Host`/`-Proto` |
@@ -126,6 +148,8 @@ Jede Variable mit einem Zugang kann auch als `NAME_FILE` auf eine Datei zeigen.
   zwischengespeichert; pro Wurf eine Anfrage für Bild, Ersteller und Filter.
 - Cults3D: höchstens ein API-Aufruf alle drei Minuten, die Treffer liegen in einem Vorrat,
   weit unter dem Tageslimit. Jedes Modell kommt einmal dran, bevor sich der Vorrat wiederholt.
+- MyMiniFactory: normalerweise höchstens ein API-Aufruf pro Minute mit 20 Einträgen, auch sie liegen in einem Vorrat.
+- NASA: Die Dateiliste wird einmal am Tag geladen.
 - Printables und Thingiverse: eine Anfrage pro Wurf, dazu eine kurze tägliche Suche nach
   neuen IDs.
 - Jede Anfrage gibt sich mit einem ehrlichen User-Agent zu erkennen.
@@ -133,7 +157,7 @@ Jede Variable mit einem Zugang kann auch als `NAME_FILE` auf eine Datei zeigen.
 ## Sicherheit
 
 - Links und Bilder erreichen den Browser nur, wenn sie HTTPS nutzen und auf bekannte Hosts
-  der vier Plattformen zeigen.
+  der Plattformen zeigen.
 - Strikte Content-Security-Policy ohne Inline-Code, dazu die üblichen Schutz-Header.
 - Ratenbegrenzung pro IP, Antworten der Plattformen sind auf 8 MB begrenzt, Fehlerdetails
   bleiben im Log.

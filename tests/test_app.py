@@ -230,7 +230,11 @@ class ServerTest(unittest.TestCase):
     def test_sources(self):
         resp, body = self.get("/api/sources")
         self.assertEqual(resp.status, 200)
-        self.assertEqual([s["key"] for s in json.loads(body)], ["makerworld", "printables", "cults", "thingiverse"])
+        sources = json.loads(body)
+        self.assertEqual(
+            [s["key"] for s in sources], ["makerworld", "printables", "cults", "thingiverse", "myminifactory", "nasa"]
+        )
+        self.assertEqual([s["key"] for s in sources if s["special"]], ["nasa"])
 
     def test_unknown_source(self):
         resp, body = self.get("/api/random?source=nope")
@@ -562,6 +566,82 @@ class RandomIdProbeTest(unittest.TestCase):
             src.probe_in_background()
             self.assertTrue(done.wait(2))
         self.assertEqual(src.next_probe, 1000.0)
+
+
+class MyMiniFactoryTest(unittest.TestCase):
+    ITEM = {
+        "id": 7,
+        "name": "Dragon",
+        "url": "https://www.myminifactory.com/object/3d-print-dragon-7",
+        "status_name": "approved",
+        "visibility_name": "public",
+        "designer": {"name": "Ann"},
+        "images": [
+            {"is_primary": False, "standard": {"url": "https://assets.myminifactory.com/b.jpg"}},
+            {"is_primary": True, "standard": {"url": "https://assets.myminifactory.com/a b.jpg"}},
+        ],
+    }
+
+    def source(self):
+        with mock.patch.dict(os.environ, {"MYMINIFACTORY_KEY": "k&y"}):
+            return app.MyMiniFactory()
+
+    def test_disabled_without_key(self):
+        with mock.patch.dict(os.environ, {"MYMINIFACTORY_KEY": "", "MYMINIFACTORY_KEY_FILE": ""}):
+            self.assertFalse(app.MyMiniFactory().enabled)
+
+    def test_model(self):
+        model = self.source().model(self.ITEM)
+        self.assertEqual(app.clean_model(model)["image"], "https://assets.myminifactory.com/a%20b.jpg")
+        self.assertEqual((model["creator"], model["_paid"]), ("Ann", False))
+        self.assertTrue(self.source().model({**self.ITEM, "price": {"value": "4.99"}})["_paid"])
+
+    def test_skips_prints_pdfs_and_hidden_objects(self):
+        for change in (
+            {"url": "https://www.myminifactory.com/prints/7"},
+            {"name": "Bestiary (PDF)"},
+            {"visibility_name": "private"},
+            {"status_name": None},
+        ):
+            self.assertIsNone(self.source().model({**self.ITEM, **change}), change)
+
+    def test_fill_uses_total_and_filters_paid(self):
+        src = self.source()
+        paid = {**self.ITEM, "url": self.ITEM["url"] + "1", "price": {"value": "1"}}
+        answer = json.dumps({"total_count": 40, "items": [self.ITEM, paid]})
+        with mock.patch.object(app, "http", return_value=answer) as call:
+            self.assertEqual(src.random(free=True)["url"], self.ITEM["url"])
+        self.assertIn("key=k%26y", call.call_args.args[0])
+        self.assertEqual(src.total, 40)
+        self.assertEqual(src.random(free=False)["url"], paid["url"])
+
+
+class NasaTest(unittest.TestCase):
+    TREE = [
+        {"type": "blob", "path": "3D Printing/Cassini/Cassini.stl", "size": 1},
+        {"type": "blob", "path": "3D Printing/Cassini/Cassini.png", "size": 1},
+        {"type": "blob", "path": "3D Printing/Cassini/A part.png", "size": 1},
+        {"type": "blob", "path": "3D Printing/No Model/No Model.png", "size": 1},
+        {"type": "blob", "path": "3D Models/Other/Other.stl", "size": 1},
+    ]
+
+    def test_only_printable_models_and_one_call_a_day(self):
+        src = app.Nasa()
+        with mock.patch.object(app, "http", return_value=json.dumps({"tree": self.TREE})) as call:
+            model = app.clean_model(src.random())
+            src.random()
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(len(src.models), 1)
+        self.assertTrue(model["image"].endswith("/3D%20Printing/Cassini/Cassini.png"))
+        self.assertTrue(model["url"].endswith("/tree/master/3D%20Printing/Cassini"))
+
+    def test_failure_pauses_calls(self):
+        src = app.Nasa()
+        with mock.patch.object(app, "http", side_effect=OSError("down")) as call:
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    src.random()
+        self.assertEqual(call.call_count, 1)
 
 
 if __name__ == "__main__":
