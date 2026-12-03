@@ -2,6 +2,11 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.8.1
+
+- Eine Legende unter dem Rad erklärt die Spezialfelder: 7 Jackpot, ? Joker, 0 Niete und ★ NASA.
+- NASA lässt sich direkt würfeln, über den Knopf in der Legende oder den Stern im Rad.
+
 ## 0.8.0
 
 - Spezialfelder im Rad, abschaltbar neben den Filtern: Jackpot (drei Modelle, eins aussuchen), Joker (Modell mit Zusatzaufgabe), Niete mit Freidreh und NASA (druckbare Modelle aus dem öffentlichen GitHub-Repository der NASA). Jedes Feld hat eine Chance von 5 %.
