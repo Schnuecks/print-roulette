@@ -209,6 +209,14 @@ class ServerTest(unittest.TestCase):
         head_resp, head_body = self.request("HEAD", "/healthz")
         self.assertEqual((head_resp.status, head_body), (200, b""))
 
+    def test_footer_shows_version(self):
+        for source_url in (app.SOURCE_URL, ""):
+            with mock.patch.object(app, "SOURCE_URL", source_url):
+                resp, body = self.get("/")
+            self.assertEqual(resp.status, 200)
+            self.assertIn(f"Print Roulette {app.__version__}".encode(), body)
+            self.assertNotIn(b"__VERSION__", body)
+
     def test_head_random_is_rejected(self):
         resp, body = self.request("HEAD", "/api/random?source=makerworld")
         self.assertEqual((resp.status, body), (405, b""))

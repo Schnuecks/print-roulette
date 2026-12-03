@@ -16,7 +16,7 @@ import urllib.request
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-__version__ = "0.6.2"
+__version__ = "0.7.0"
 
 PORT = int(os.environ.get("PORT", "8080"))
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))
@@ -772,6 +772,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = body.replace(b"__SOURCE_URL__", safe_source_url().encode())
             else:
                 body = re.sub(rb"<!--source-->.*?<!--/source-->", b"", body, flags=re.S)
+            body = body.replace(b"__VERSION__", __version__.encode())
             body = body.replace(b"__PUBLIC_URL__", self.public_url().encode())
         # Without PUBLIC_URL the page contains the requested host, so shared caches must not keep it
         private = file.endswith(".html") and not safe_public_url(PUBLIC_URL)
