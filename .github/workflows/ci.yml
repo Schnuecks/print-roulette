@@ -58,7 +58,7 @@ jobs:
           PORT=8099 python app.py &
           sleep 2
           curl -fs http://127.0.0.1:8099/healthz
-          curl -fs http://127.0.0.1:8099/api/sources | python -c "import json,sys; s=json.load(sys.stdin); assert len(s)==4, s"
+          curl -fs http://127.0.0.1:8099/api/sources | python -c "import json,sys; s=json.load(sys.stdin); assert len(s)==6, s"
           curl -fs http://127.0.0.1:8099/ | grep -q "Print Roulette"
 
   image:
