@@ -211,6 +211,16 @@ function show(m, src) {
   setCard(() => renderResult(m, src));
 }
 
+function arrowIcon() {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M7 17 17 7M8.5 7H17v8.5');
+  svg.appendChild(path);
+  return svg;
+}
+
 function renderResult(m, src) {
   const url = safeUrl(m.url);
   if (!url) {
@@ -222,12 +232,19 @@ function renderResult(m, src) {
   // The image area always keeps its size; the letter shows until the image is there
   const media = el('div', null, { class: 'media' });
   media.appendChild(el('span', (m.sourceName || '?').charAt(0), { class: 'letter', 'aria-hidden': 'true' }));
-  const parts = [el('span', m.sourceName, { class: 'badge' }), media];
   const image = safeUrl(m.image);
   if (image) {
     const img = el('img', null, { src: image, alt: title, referrerpolicy: 'no-referrer' });
     let tries = 0;
-    img.onload = () => img.classList.add('loaded');
+    img.onload = () => {
+      // Nearly the same aspect ratio: fill the area instead of leaving thin strips (crops 15 % at most)
+      const ratio = (img.naturalWidth / img.naturalHeight) / (media.clientWidth / media.clientHeight);
+      if (Math.min(ratio, 1 / ratio) >= 0.85) img.classList.add('fill');
+      img.classList.add('loaded');
+      // A blurred copy fills the space next to images with another aspect ratio
+      media.prepend(el('img', null, { class: 'backdrop', src: img.src, alt: '', 'aria-hidden': 'true', referrerpolicy: 'no-referrer' }));
+      img.onload = null;
+    };
     img.onerror = () => {
       // Cults and Thingiverse create preview images only on the first request
       if (!img.isConnected || ++tries > 3) { img.remove(); return; }
@@ -235,12 +252,19 @@ function renderResult(m, src) {
     };
     media.appendChild(img);
   }
-  parts.push(el('a', title, { class: 'title', href: url, target: '_blank', rel: 'noopener noreferrer' }));
-  const opens = t('opens', { source: m.sourceName });
-  parts.push(el('small', m.creator ? t('by', { creator: m.creator }) + ' · ' + opens : opens, { class: 'meta' }));
+  media.appendChild(el('span', m.sourceName, { class: 'badge' }));
+  const link = { href: url, target: '_blank', rel: 'noopener noreferrer' };
+  const text = el('div', null, { class: 'text' });
+  text.appendChild(el('a', title, { ...link, class: 'title' }));
+  if (m.creator) text.appendChild(el('small', t('by', { creator: m.creator })));
   const note = src ? filterNote(src) : null;
-  if (note) parts.push(el('span', note, { class: 'note' }));
-  card.replaceChildren(...parts);
+  if (note) text.appendChild(el('span', note, { class: 'note' }));
+  const opens = t('opens', { source: m.sourceName });
+  const open = el('a', null, { ...link, class: 'open', title: opens, 'aria-label': title + ', ' + opens });
+  open.appendChild(arrowIcon());
+  const info = el('div', null, { class: 'info' });
+  info.append(text, open);
+  card.replaceChildren(media, info);
   card.classList.add('hit');
 }
 
