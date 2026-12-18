@@ -2,6 +2,10 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.8.4
+
+- Aktualisiertes Basis-Image mit Sicherheitsupdates für Systempakete (`sqlite-libs`).
+
 ## 0.8.3
 
 - Bei einer Niete und während der Auswahl beim Jackpot verschwindet der Knopf „Noch mal“, dort stand er doppelt oder im Weg.
