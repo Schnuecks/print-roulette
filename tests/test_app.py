@@ -218,9 +218,40 @@ class ServerTest(unittest.TestCase):
             self.assertNotIn(b"__VERSION__", body)
 
     def test_head_random_is_rejected(self):
-        resp, body = self.request("HEAD", "/api/random?source=makerworld")
-        self.assertEqual((resp.status, body), (405, b""))
-        self.assertEqual(resp.getheader("Allow"), "GET")
+        for path in ("/api/random?source=makerworld", "/api/daily"):
+            resp, body = self.request("HEAD", path)
+            self.assertEqual((resp.status, body), (405, b""), path)
+            self.assertEqual(resp.getheader("Allow"), "GET")
+
+    def test_manifest_is_served(self):
+        resp, body = self.get("/manifest.webmanifest")
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(resp.getheader("Content-Type").startswith("application/manifest+json"))
+        manifest = json.loads(body)
+        self.assertEqual(manifest["name"], "Print Roulette")
+
+    def test_daily_endpoint(self):
+        fake_daily = app.DailyPrint()
+        fake_src = mock.Mock(key="makerworld", color="#00AE42", enabled=True, special=False)
+        fake_src.name = "MakerWorld"
+        fake_src.random.return_value = {
+            "id": "1",
+            "title": "Bench",
+            "creator": "alice",
+            "url": "https://makerworld.com/en/models/1-bench",
+            "image": "https://makerworld.bblmw.com/bench.jpg",
+        }
+        with (
+            mock.patch.object(app, "DAILY", fake_daily),
+            mock.patch.object(app, "SOURCES", {"makerworld": fake_src}),
+        ):
+            resp1, body1 = self.get("/api/daily")
+            resp2, body2 = self.get("/api/daily")
+        self.assertEqual(resp1.status, 200)
+        self.assertEqual(resp2.status, 200)
+        self.assertEqual(json.loads(body1), json.loads(body2))
+        self.assertEqual(fake_src.random.call_count, 1)
+        self.assertTrue(resp1.getheader("Cache-Control").startswith("public"))
 
     def test_too_many_query_fields_returns_400(self):
         resp, body = self.get("/api/random?a=1&b=2&c=3&d=4&e=5&f=6")
@@ -232,9 +263,10 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(resp.status, 200)
         sources = json.loads(body)
         self.assertEqual(
-            [s["key"] for s in sources], ["makerworld", "printables", "cults", "thingiverse", "myminifactory", "nasa"]
+            [s["key"] for s in sources],
+            ["makerworld", "printables", "cults", "thingiverse", "myminifactory", "nasa", "smithsonian"],
         )
-        self.assertEqual([s["key"] for s in sources if s["special"]], ["nasa"])
+        self.assertEqual([s["key"] for s in sources if s["special"]], ["nasa", "smithsonian"])
 
     def test_unknown_source(self):
         resp, body = self.get("/api/random?source=nope")
@@ -303,6 +335,7 @@ class ContentSecurityPolicyTest(unittest.TestCase):
 
     def test_shared_image_host_is_limited_to_a_folder(self):
         self.assertNotIn("https://raw.githubusercontent.com", self.directive("img-src"))
+        self.assertNotIn("https://3d-api.si.edu", self.directive("img-src"))
         base = "https://raw.githubusercontent.com"
         for path in (
             "/evil/repo/master/x.png",
@@ -311,6 +344,11 @@ class ContentSecurityPolicyTest(unittest.TestCase):
             "/nasa/NASA-3D-Resources/%2e%2e/%2E%2e/evil/x.png",
         ):
             self.assertIsNone(app.safe_image(base + path), path)
+        self.assertIsNone(app.safe_image("https://3d-api.si.edu/other/x.jpg"))
+        self.assertEqual(
+            app.safe_image("https://3d-api.si.edu/content/document/3d_package:abc/scene-image-medium.jpg"),
+            "https://3d-api.si.edu/content/document/3d_package:abc/scene-image-medium.jpg",
+        )
 
     def test_embedder_policy(self):
         self.assertEqual(app.SECURITY_HEADERS["Cross-Origin-Embedder-Policy"], "credentialless")
@@ -698,6 +736,89 @@ class NasaTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     src.random()
         self.assertEqual(call.call_count, 1)
+
+
+class SmithsonianTest(unittest.TestCase):
+    ROWS = [
+        {
+            "title": "Hatch, Crew, Apollo 11",
+            "content": {"model_url": "3d_package:e7514eea-3f12-490d-a2d0-999f2a1a70f7"},
+        },
+        {
+            "title": "Duplicate entry",
+            "content": {"model_url": "3d_package:e7514eea-3f12-490d-a2d0-999f2a1a70f7"},
+        },
+        {
+            "title": "",
+            "content": {"model_url": "3d_package:11111111-1111-1111-1111-111111111111"},
+        },
+        {
+            "title": "Bad package id",
+            "content": {"model_url": "3d_package:../evil"},
+        },
+    ]
+
+    def test_parses_unique_valid_models_and_caches_for_a_day(self):
+        src = app.Smithsonian()
+        with mock.patch.object(app, "http", return_value=json.dumps({"rows": self.ROWS})) as call:
+            model = app.clean_model(src.random())
+            src.random()
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(len(src.models), 1)
+        self.assertEqual(model["title"], "Hatch, Crew, Apollo 11")
+        uid = "e7514eea-3f12-490d-a2d0-999f2a1a70f7"
+        self.assertEqual(model["url"], f"https://3d.si.edu/object/3d/{uid}")
+        self.assertEqual(
+            model["image"],
+            f"https://3d-api.si.edu/content/document/3d_package:{uid}/scene-image-medium.jpg",
+        )
+
+
+class DailyPrintTest(unittest.TestCase):
+    def make_source(self, key, fail=False, title="Model"):
+        src = mock.Mock(key=key, color="#123456", enabled=True, special=False)
+        src.name = key.title()
+        if fail:
+            src.random.side_effect = RuntimeError("down")
+        else:
+            src.random.return_value = {
+                "id": "1",
+                "title": title,
+                "creator": "maker",
+                "url": f"https://makerworld.com/en/models/1-{key}",
+                "image": None,
+            }
+        return src
+
+    def test_caches_for_same_day_and_refreshes_next_day(self):
+        daily = app.DailyPrint()
+        src = self.make_source("makerworld")
+        with mock.patch.object(daily, "today", return_value="2026-12-27"):
+            first = daily.get({"makerworld": src})
+            second = daily.get({"makerworld": src})
+        self.assertEqual(first, second)
+        self.assertEqual(first["date"], "2026-12-27")
+        self.assertEqual(src.random.call_count, 1)
+        src.random.assert_called_with(free=True, safe=True)
+
+        with mock.patch.object(daily, "today", return_value="2026-12-28"):
+            third = daily.get({"makerworld": src})
+        self.assertEqual(third["date"], "2026-12-28")
+        self.assertEqual(src.random.call_count, 2)
+
+    def test_falls_back_to_working_platform_and_pauses_if_all_fail(self):
+        daily = app.DailyPrint()
+        broken = self.make_source("a", fail=True)
+        ok = self.make_source("b", title="Backup")
+        hit = daily.get({"a": broken, "b": ok})
+        self.assertEqual(hit["title"], "Backup")
+
+        daily_fail = app.DailyPrint()
+        only_broken = self.make_source("a", fail=True)
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                daily_fail.get({"a": only_broken})
+        self.assertEqual(only_broken.random.call_count, 1)
 
 
 if __name__ == "__main__":

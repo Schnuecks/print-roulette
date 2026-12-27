@@ -16,7 +16,7 @@ import urllib.request
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-__version__ = "0.8.4"
+__version__ = "1.0.0"
 
 PORT = int(os.environ.get("PORT", "8080"))
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))
@@ -56,9 +56,13 @@ IMAGE_HOSTS = (
     "cdn2.myminifactory.com",
     "dl4.myminifactory.com",
     "raw.githubusercontent.com",
+    "3d-api.si.edu",
 )
 # Hosts that serve content of everyone: only this folder is allowed
-IMAGE_PATHS = {"raw.githubusercontent.com": "/nasa/NASA-3D-Resources/"}
+IMAGE_PATHS = {
+    "raw.githubusercontent.com": "/nasa/NASA-3D-Resources/",
+    "3d-api.si.edu": "/content/document/",
+}
 # Hosts of the model pages the result links to
 LINK_HOSTS = (
     "makerworld.com",
@@ -67,6 +71,7 @@ LINK_HOSTS = (
     "www.thingiverse.com",
     "www.myminifactory.com",
     "github.com",
+    "3d.si.edu",
 )
 # Hosts the server itself may contact (including redirects)
 UPSTREAM_HOSTS = frozenset(
@@ -77,6 +82,7 @@ UPSTREAM_HOSTS = frozenset(
         "api.thingiverse.com",
         "www.myminifactory.com",
         "api.github.com",
+        "3d-api.si.edu",
     )
 )
 IMAGE_HOST_SET = frozenset(IMAGE_HOSTS)
@@ -690,25 +696,66 @@ class MyMiniFactory(PoolSource):
         return self.add(free, [m for m in (self.model(i) for i in items if isinstance(i, dict)) if m])
 
 
-# ----------------------------------------------------------------------- NASA
+# ------------------------------------------------------------ Special catalogs
 
 
-class Nasa(Source):
-    """Printable models from NASA's public GitHub repository. The file list is loaded once a day."""
+class CatalogSource(Source):
+    """Special field backed by a static catalog that is reloaded once a day."""
 
-    key, name, color = "nasa", "NASA", "#0B3D91"
     can_free = can_nsfw = True  # everything is free and suitable for everyone
     special = True
-    REPO = "nasa/NASA-3D-Resources"
-    FOLDER = "3D Printing"
-    MAX_IMAGE = 5 * 1024 * 1024
-    RETRY = 900  # pause after a failed call; GitHub allows 60 calls per hour without login
+    RETRY = 900
 
     def __init__(self):
         self.lock = threading.Lock()
         self.models = []
         self.next_load = float("-inf")
         self.fill_lock = threading.Lock()  # only one reload at a time
+
+    def fetch_models(self):
+        raise NotImplementedError
+
+    def load(self):
+        """Fetch the catalog without holding the lock, so rolls can use the old list meanwhile."""
+        pause = self.RETRY
+        try:
+            models = self.fetch_models()
+            if models:
+                pause = DAY
+                with self.lock:
+                    self.models = models
+        except Exception as exc:
+            log.warning("%s: catalog not loaded: %s", self.key, exc)
+        with self.lock:
+            self.next_load = time.monotonic() + pause
+
+    def due(self):
+        with self.lock:
+            return time.monotonic() >= self.next_load
+
+    def random(self, free=False, safe=True):
+        with self.lock:
+            known = bool(self.models)
+        # One roll reloads the list; the others use the old one, or wait if there is none yet
+        if self.due() and self.fill_lock.acquire(blocking=not known):
+            try:
+                if self.due():
+                    self.load()
+            finally:
+                self.fill_lock.release()
+        with self.lock:
+            if not self.models:
+                raise RuntimeError(f"No {self.name} models available")
+            return dict(random.choice(self.models))
+
+
+class Nasa(CatalogSource):
+    """Printable models from NASA's public GitHub repository. The file list is loaded once a day."""
+
+    key, name, color = "nasa", "NASA", "#0B3D91"
+    REPO = "nasa/NASA-3D-Resources"
+    FOLDER = "3D Printing"
+    MAX_IMAGE = 5 * 1024 * 1024
 
     def parse(self, tree):
         folders = {}
@@ -738,42 +785,118 @@ class Nasa(Source):
             )
         return models
 
-    def load(self):
-        """Fetch the file list without holding the lock, so rolls can use the old list meanwhile."""
-        pause = self.RETRY
-        try:
-            data = json.loads(http(f"https://api.github.com/repos/{self.REPO}/git/trees/master?recursive=1"))
-            models = self.parse(data["tree"])
-            if models:
-                pause = DAY
-                with self.lock:
-                    self.models = models
-        except Exception as exc:
-            log.warning("nasa: file list not loaded: %s", exc)
-        with self.lock:
-            self.next_load = time.monotonic() + pause
-
-    def due(self):
-        with self.lock:
-            return time.monotonic() >= self.next_load
-
-    def random(self, free=False, safe=True):
-        with self.lock:
-            known = bool(self.models)
-        # One roll reloads the list; the others use the old one, or wait if there is none yet
-        if self.due() and self.fill_lock.acquire(blocking=not known):
-            try:
-                if self.due():
-                    self.load()
-            finally:
-                self.fill_lock.release()
-        with self.lock:
-            if not self.models:
-                raise RuntimeError("No NASA models available")
-            return dict(random.choice(self.models))
+    def fetch_models(self):
+        data = json.loads(http(f"https://api.github.com/repos/{self.REPO}/git/trees/master?recursive=1"))
+        return self.parse(data["tree"])
 
 
-SOURCES = OrderedDict((s.key, s) for s in (MakerWorld(), Printables(), Cults(), Thingiverse(), MyMiniFactory(), Nasa()))
+class Smithsonian(CatalogSource):
+    """Printable CC0 STL models from Smithsonian 3D Digitization, loaded once a day."""
+
+    key, name, color = "smithsonian", "Smithsonian", "#1A5F7A"
+    API = "https://3d-api.si.edu/api/v1.0/content/file/search?model_type=stl&rows=500"
+    PACKAGE_RE = re.compile(r"^3d_package:([0-9a-f-]+)$", re.I)
+
+    def parse(self, rows):
+        seen = set()
+        models = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            title = str(row.get("title") or "").strip()
+            content = row.get("content")
+            if not title or not isinstance(content, dict):
+                continue
+            package = str(content.get("model_url") or "")
+            match = self.PACKAGE_RE.match(package)
+            if not match or package in seen:
+                continue
+            seen.add(package)
+            uid = match.group(1)
+            models.append(
+                {
+                    "id": uid,
+                    "title": title,
+                    "image": f"https://3d-api.si.edu/content/document/{package}/scene-image-medium.jpg",
+                    "creator": "Smithsonian",
+                    "url": f"https://3d.si.edu/object/3d/{uid}",
+                }
+            )
+        return models
+
+    def fetch_models(self):
+        data = json.loads(http(self.API))
+        rows = data.get("rows") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            raise RuntimeError("Unexpected answer from Smithsonian 3D API")
+        return self.parse(rows)
+
+
+SOURCES = OrderedDict(
+    (s.key, s) for s in (MakerWorld(), Printables(), Cults(), Thingiverse(), MyMiniFactory(), Nasa(), Smithsonian())
+)
+
+
+# ---------------------------------------------------------------- Daily print
+
+
+class DailyPrint:
+    """One shared free, SFW model per UTC day, kept in memory (at most one roll a day)."""
+
+    RETRY = 60
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.fill_lock = threading.Lock()
+        self.date = ""
+        self.model = None
+        self.next_retry = 0.0
+
+    @staticmethod
+    def today():
+        return time.strftime("%Y-%m-%d", time.gmtime())
+
+    def cached(self):
+        day = self.today()
+        with self.lock:
+            if self.date == day and self.model is not None:
+                return dict(self.model)
+        return None
+
+    def get(self, sources):
+        hit = self.cached()
+        if hit is not None:
+            return hit
+        with self.fill_lock:
+            hit = self.cached()
+            if hit is not None:
+                return hit
+            if time.monotonic() < self.next_retry:
+                raise RuntimeError("Daily print temporarily unavailable")
+            day = self.today()
+            candidates = [s for s in sources.values() if s.enabled and not s.special]
+            if not candidates:
+                candidates = [s for s in sources.values() if s.enabled]
+            # Same day picks platforms in a deterministic order; if one fails, try the next
+            rng = random.Random(f"print-roulette-daily-{day}")
+            rng.shuffle(candidates)
+            last_error = None
+            for src in candidates:
+                try:
+                    model = clean_model(src.random(free=True, safe=True))
+                    model.update({"source": src.key, "sourceName": src.name, "color": src.color, "date": day})
+                    with self.lock:
+                        self.date = day
+                        self.model = model
+                    return dict(model)
+                except Exception as exc:
+                    last_error = exc
+                    log.warning("daily (%s): %s", src.key, exc)
+            self.next_retry = time.monotonic() + self.RETRY
+            raise RuntimeError(f"Could not pick a daily print: {last_error or 'no active source'}")
+
+
+DAILY = DailyPrint()
 
 
 # ----------------------------------------------------------------- rate limit
@@ -816,6 +939,7 @@ STATIC_TYPES = {
     ".png": "image/png",
     ".woff2": "font/woff2",
     ".txt": "text/plain; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
 }
 
 SECURITY_HEADERS = {
@@ -878,12 +1002,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _json(self, code, obj, extra=None):
-        self._send(code, json.dumps(obj).encode(), "application/json; charset=utf-8", extra=extra)
+    def _json(self, code, obj, extra=None, cache="no-store"):
+        self._send(code, json.dumps(obj).encode(), "application/json; charset=utf-8", cache=cache, extra=extra)
 
     def do_HEAD(self):
         path = urllib.parse.unquote(self.path.partition("?")[0])
-        if path == "/api/random":
+        if path in ("/api/random", "/api/daily"):
             self._send(405, b"", "text/plain", extra={"Allow": "GET"})
             return
         self.do_GET()
@@ -893,6 +1017,27 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.unquote(path)
         if path == "/api/sources":
             self._json(200, [s.info() for s in SOURCES.values()])
+            return
+        if path == "/api/daily":
+            cached = DAILY.cached()
+            if cached is not None:
+                self._json(200, cached, cache="public, max-age=300")
+                return
+            if not LIMITER.allow(self.client()):
+                self._json(429, {"code": "rate_limit", "error": "Too many rolls"}, extra={"Retry-After": "60"})
+                return
+            if not ROLL_SLOTS.acquire(blocking=False):
+                self._json(
+                    503, {"code": "busy", "error": "Too many rolls at the same time"}, extra={"Retry-After": "5"}
+                )
+                return
+            try:
+                self._json(200, DAILY.get(SOURCES), cache="public, max-age=300")
+            except Exception as exc:
+                log.warning("daily: %s", exc)
+                self._json(502, {"code": "unavailable", "error": "Daily print is not available"})
+            finally:
+                ROLL_SLOTS.release()
             return
         if path == "/api/random":
             try:

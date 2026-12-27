@@ -17,16 +17,24 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/playfair-display-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <main>
   <div class="topbar">
-    <label class="lang-select">
-      <span class="sr-only" data-i18n="language">Language</span>
-      <select id="lang"></select>
-    </label>
+    <button type="button" class="daily-btn" id="daily-btn" data-i18n-title="dailyHint">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.5L20.5 9l-4.4 4.1 1.1 5.9L12 16.1 6.8 19l1.1-5.9L3.5 9l5.9-.5z"/></svg>
+      <span data-i18n="daily">Daily print</span>
+    </button>
+    <div class="topbar-right">
+      <button type="button" class="icon-toggle" id="sound-toggle" aria-pressed="true" data-i18n-aria-label="soundOn" data-i18n-title="soundOn"></button>
+      <label class="lang-select">
+        <span class="sr-only" data-i18n="language">Language</span>
+        <select id="lang"></select>
+      </label>
+    </div>
   </div>
 
   <header class="brand">
@@ -52,6 +60,7 @@
     <label><input type="checkbox" id="f-free"> <span data-i18n="free">Free models only</span></label>
     <label><input type="checkbox" id="f-safe" checked> <span data-i18n="safe">Hide NSFW</span></label>
     <label><input type="checkbox" id="f-special" checked> <span data-i18n="special">Special fields</span></label>
+    <label data-i18n-title="challengeHint"><input type="checkbox" id="f-challenge"> <span data-i18n="challenge">Challenge mode</span></label>
   </div>
   <div class="legend" id="legend" role="group" data-i18n-aria-label="special" hidden></div>
 
@@ -63,6 +72,14 @@
   <p class="hint" data-i18n="hint">Space bar: roll again</p>
   </div>
   </div>
+
+  <section class="history saved" id="saved-box" hidden>
+    <div class="history-head">
+      <h2><span data-i18n="savedTitle">Saved for later</span> <span class="count" id="saved-count"></span></h2>
+      <button type="button" class="ghost" id="saved-clear" data-i18n="savedClear">Clear list</button>
+    </div>
+    <div class="history-list" id="saved"></div>
+  </section>
 
   <section class="history" id="history-box" hidden>
     <div class="history-head">
