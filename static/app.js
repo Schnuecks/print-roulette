@@ -41,6 +41,8 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let sources = [];          // all sources from the server
 let platforms = [];        // active non-special sources
 let excluded = new Set();  // platform keys removed from the wheel by the user
+let editingWheel = false;  // when true, clicking a platform toggles it on/off the wheel
+let dockHint = '';         // temporary caption under the icon dock (hover, focus or edit feedback)
 let segments = [];         // fields of the wheel: platforms and special fields, with start and size in degrees
 let rotation = 0;          // current rotation of the wheel in degrees
 let busy = false;
@@ -274,12 +276,35 @@ function checkIcon() {
   return svg;
 }
 
-function toggleIcon(included) {
+const PLATFORM_ICONS = {
+  // Bambu Lab / MakerWorld
+  makerworld: 'M12.662 24V8.959l8.535 3.369V24zm-9.859-.003v-7.521l8.534-3.371-.001 10.892zM2.803 0h8.533l.001 11.672-8.534 3.369zm9.859 0h8.535v10.892l-8.535-3.371z',
+  // Printables
+  printables: 'M3.678 4.8 12 9.6v9.6l8.322-4.8V4.8L12 0ZM12 19.2l-8.322-4.8V24Z',
+  // Cults3D
+  cults: 'M12 2a10 10 0 1 0 8.2 15.7l-3.1-2.2A6.2 6.2 0 1 1 17.1 8.5l3.1-2.2A9.96 9.96 0 0 0 12 2Zm1.2 6.2L9.5 12l3.7 3.8 2.2-2.2L13.8 12l1.6-1.6-2.2-2.2Z',
+  // Thingiverse
+  thingiverse: 'M11.955.005C5.425-.152-.091 5.485.007 11.805c-.235 6.756 5.537 12.25 12.052 12.196C18.621 23.9 23.912 18.595 24 12.03 24.031 5.483 18.505-.18 11.955.005zm-.047 1.701a10.276 10.276 0 0 1 7.36 17.529 10.275 10.275 0 0 1-17.556-7.287C1.71 6.308 6.268 1.728 11.907 1.706zm-5.55 4.781c-.322 0-.358.033-.358.361v2.248c0 .351.04.391.398.391h3.823c.274 0 .274.004.274.265v9.736a.176.176 0 0 0 .051.146c.04.038.093.059.148.053h2.555c.247-.003.283-.035.283-.28v-9.32c0-.124.004-.239 0-.39s.055-.21.218-.21h3.9c.319.004.35-.032.35-.344V6.855c0-.34-.024-.363-.37-.363h-5.626z',
+  // MyMiniFactory
+  myminifactory: 'M12 1.5 2.5 6.8v10.4L12 22.5l9.5-5.3V6.8L12 1.5Zm0 2.5 6.8 3.8-6.8 3.8-6.8-3.8L12 4Zm-7.3 5.7 6.3 3.5v6.5l-2.3-1.3v-3.6l-1.7-.9v3.6l-2.3-1.3V9.7Zm14.6 0v6.5L13 19.7v-6.5l6.3-3.5Z',
+};
+
+function platformIconSvg(key) {
   const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(SVG, 'path');
-  path.setAttribute('d', included ? 'M3 8.5l3.2 3.2L13 4.8' : 'M4 8h8');
+  path.setAttribute('d', PLATFORM_ICONS[key] || 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z');
+  svg.appendChild(path);
+  return svg;
+}
+
+function slidersIcon() {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M4 7h16M4 17h16M9 4v6M15 14v6');
   svg.appendChild(path);
   return svg;
 }
@@ -379,26 +404,31 @@ function specialDescription(key) {
     ? t(specific) : t('specialModel');
 }
 
-// Explains the special fields below the wheel; sources like NASA and Smithsonian can be rolled from here
+// Explains the chance special fields below the dock, or shows the hovered/active dock item caption
 function renderLegend() {
-  const specials = segments.filter(s => s.special);
+  const specials = segments.filter(s => s.special && s.sign);
+  if (dockHint) {
+    legend.hidden = false;
+    legend.replaceChildren(el('span', dockHint, { class: 'dock-label' }));
+    return;
+  }
+  if (editingWheel) {
+    legend.hidden = false;
+    legend.replaceChildren(el('span', t('wheelEdit'), { class: 'dock-label' }));
+    return;
+  }
   legend.hidden = !specials.length;
   legend.replaceChildren(...specials.map(seg => {
-    const item = seg.src
-      ? el('button', null, { type: 'button', title: t('specialDirect', { name: seg.src.name }) })
-      : el('span', null, { title: t(seg.key + 'Hint') });
-    if (seg.sign) {
-      item.appendChild(el('b', seg.sign));
-    } else {
-      item.appendChild(specialIconSvg(seg.key));
-    }
-    item.appendChild(el('span', seg.src ? seg.src.name : t(seg.key)));
-    if (seg.src) {
-      item.disabled = busy;
-      item.addEventListener('click', () => roll(seg.key));
-    }
+    const item = el('span', null, { title: t(seg.key + 'Hint') });
+    item.appendChild(el('b', seg.sign));
+    item.appendChild(el('span', t(seg.key)));
     return item;
   }));
+}
+
+function setDockHint(text) {
+  dockHint = text || '';
+  renderLegend();
 }
 
 function segmentAt(angle) {
@@ -812,69 +842,126 @@ function renderResult(m, src, task, opts) {
   card.classList.add('hit');
 }
 
-/* ---------- Platform chips & wheel selection ---------- */
+/* ---------- Unified icon dock & wheel selection ---------- */
+
+function bindDockCaption(node, getText) {
+  node.addEventListener('mouseenter', () => setDockHint(getText()));
+  node.addEventListener('focus', () => setDockHint(getText()));
+  node.addEventListener('mouseleave', () => setDockHint(''));
+  node.addEventListener('blur', () => setDockHint(''));
+}
 
 function buildPlatformButtons() {
   buttons.replaceChildren();
   for (const src of sources.filter(s => !s.special)) {
-    const chip = el('div', null, { class: 'platform-chip' + (src.enabled ? '' : ' is-off'), 'data-key': src.key });
-    chip.style.setProperty('--btn', src.color);
-
-    const rollBtn = el('button', src.name, { type: 'button', class: 'direct-roll' });
+    const b = el('button', null, {
+      type: 'button',
+      class: 'platform-btn' + (src.enabled ? '' : ' is-off'),
+      'data-key': src.key,
+    });
+    b.style.setProperty('--btn', src.color);
+    b.appendChild(platformIconSvg(src.key));
+    bindDockCaption(b, () => b.title);
     if (!src.enabled) {
-      rollBtn.disabled = true;
-      rollBtn.dataset.off = '1';
+      b.disabled = true;
+      b.dataset.off = '1';
     } else {
-      rollBtn.addEventListener('click', () => roll(src.key));
-    }
-    chip.appendChild(rollBtn);
-
-    if (src.enabled) {
-      const tog = el('button', null, { type: 'button', class: 'direct-toggle' });
-      tog.addEventListener('click', () => {
+      b.addEventListener('click', () => {
         if (busy) return;
+        if (!editingWheel) {
+          roll(src.key);
+          return;
+        }
         const onWheel = !excluded.has(src.key);
-        if (onWheel && activePlatforms().length <= 1) return;
+        if (onWheel && activePlatforms().length <= 1) {
+          setDockHint(t('wheelMinOne'));
+          return;
+        }
         if (onWheel) excluded.add(src.key);
         else excluded.delete(src.key);
         store(WHEEL_KEY, [...excluded]);
         buildWheel();
         updatePlatformButtons();
+        setDockHint(t(onWheel ? 'wheelExclude' : 'wheelInclude', { name: src.name }));
       });
-      chip.appendChild(tog);
     }
-    buttons.appendChild(chip);
+    buttons.appendChild(b);
+  }
+
+  const specialSources = fSpecial.checked ? sources.filter(s => s.special && s.enabled) : [];
+  if (specialSources.length) {
+    buttons.appendChild(el('span', null, { class: 'dock-sep', 'aria-hidden': 'true' }));
+    for (const src of specialSources) {
+      const b = el('button', null, { type: 'button', class: 'special-btn', 'data-key': src.key });
+      b.appendChild(specialIconSvg(src.key));
+      bindDockCaption(b, () => b.title);
+      b.addEventListener('click', () => { if (!busy) roll(src.key); });
+      buttons.appendChild(b);
+    }
+  }
+
+  if (platforms.length > 1) {
+    buttons.appendChild(el('span', null, { class: 'dock-sep', 'aria-hidden': 'true' }));
+    const edit = el('button', null, { type: 'button', class: 'direct-edit', 'aria-pressed': 'false' });
+    bindDockCaption(edit, () => edit.title);
+    edit.addEventListener('click', () => {
+      if (busy) return;
+      editingWheel = !editingWheel;
+      dockHint = '';
+      updatePlatformButtons();
+      renderLegend();
+    });
+    buttons.appendChild(edit);
   }
   updatePlatformButtons();
 }
 
 function updatePlatformButtons() {
   const activeCount = activePlatforms().length;
-  buttons.querySelectorAll('.platform-chip').forEach(chip => {
-    const key = chip.dataset.key;
+  buttons.classList.toggle('is-editing', editingWheel);
+  buttons.querySelectorAll('.platform-btn').forEach(b => {
+    const key = b.dataset.key;
     const src = sources.find(s => s.key === key);
     if (!src) return;
-    const rollBtn = chip.querySelector('.direct-roll');
     if (!src.enabled) {
-      rollBtn.disabled = true;
-      rollBtn.title = t('notConfigured', { name: src.name });
+      b.disabled = true;
+      const lbl = t('notConfigured', { name: src.name });
+      b.title = lbl;
+      b.setAttribute('aria-label', lbl);
       return;
     }
-    rollBtn.disabled = busy;
-    rollBtn.title = t('specialDirect', { name: src.name });
     const onWheel = !excluded.has(key);
-    chip.classList.toggle('is-excluded', !onWheel);
-    const tog = chip.querySelector('.direct-toggle');
-    if (tog) {
-      const locked = onWheel && activeCount <= 1;
-      tog.disabled = busy || locked;
-      tog.setAttribute('aria-pressed', String(onWheel));
-      const lbl = locked ? t('wheelMinOne') : t(onWheel ? 'wheelExclude' : 'wheelInclude', { name: src.name });
-      tog.setAttribute('aria-label', lbl);
-      tog.title = lbl;
-      tog.replaceChildren(toggleIcon(onWheel));
+    b.classList.toggle('is-excluded', !onWheel);
+    const locked = editingWheel && onWheel && activeCount <= 1;
+    b.disabled = busy || locked;
+    let lbl;
+    if (editingWheel) {
+      b.setAttribute('aria-pressed', String(onWheel));
+      lbl = locked ? t('wheelMinOne') : t(onWheel ? 'wheelExclude' : 'wheelInclude', { name: src.name });
+    } else {
+      b.removeAttribute('aria-pressed');
+      lbl = t('specialDirect', { name: src.name });
     }
+    b.title = lbl;
+    b.setAttribute('aria-label', lbl);
   });
+  buttons.querySelectorAll('.special-btn').forEach(b => {
+    const src = sources.find(s => s.key === b.dataset.key);
+    if (!src) return;
+    b.disabled = busy;
+    const lbl = t('specialDirect', { name: src.name });
+    b.title = lbl;
+    b.setAttribute('aria-label', lbl);
+  });
+  const edit = buttons.querySelector('.direct-edit');
+  if (edit) {
+    edit.disabled = busy;
+    edit.setAttribute('aria-pressed', String(editingWheel));
+    const lbl = t(editingWheel ? 'wheelEditDone' : 'wheelEdit');
+    edit.setAttribute('aria-label', lbl);
+    edit.title = lbl;
+    edit.replaceChildren(editingWheel ? checkIcon() : slidersIcon());
+  }
 }
 
 /* ---------- History & Saved list ---------- */
@@ -1036,7 +1123,10 @@ if (typeof savedFilters.challenge === 'boolean') fChallenge.checked = savedFilte
     challenge: fChallenge.checked,
   });
 }));
-fSpecial.addEventListener('change', buildWheel);
+fSpecial.addEventListener('change', () => {
+  buildWheel();
+  buildPlatformButtons();
+});
 
 spinBtn.addEventListener('click', () => roll('wheel'));
 againBtn.addEventListener('click', rollAgain);

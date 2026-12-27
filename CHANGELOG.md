@@ -2,6 +2,11 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 1.0.1
+
+- Aufgeräumte Kopfzeile: Die vier Optionen (*Kostenlos*, *Kein NSFW*, *Spezialfelder*, *Challenge*) sitzen als ruhige Toggle-Pillen mittig zwischen *Druck des Tages* und Ton/Sprache (auf schmalen Handys als symmetrisches 2×2-Raster).
+- Einheitliche, einzeilige Icon-Leiste unter dem Rad mit Marken-Icons für alle Plattformen, NASA, Smithsonian und dem Auswahl-Icon – kein Zeilenumbruch mehr auf kleinen Bildschirmen; beim Überfahren und im Auswahl-Modus zeigt die Zeile darunter Name und Aktion an.
+
 ## 1.0.0
 
 - Neues Spezialfeld **Smithsonian**: druckbare CC0-STL-Modelle aus der Smithsonian-3D-Sammlung (ohne API-Schlüssel, einmal täglich geladen, auch direkt über die Legende würfelbar).
