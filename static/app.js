@@ -4,12 +4,18 @@ const $ = id => document.getElementById(id);
 const card = $('card');
 const wheel = $('wheel');
 const spinBtn = $('spin');
+const dailyBtn = $('daily-btn');
+const soundBtn = $('sound-toggle');
 const buttons = $('buttons');
 const fFree = $('f-free');
 const fSafe = $('f-safe');
 const fSpecial = $('f-special');
+const fChallenge = $('f-challenge');
 const legend = $('legend');
 const againBtn = $('again');
+const savedBox = $('saved-box');
+const savedList = $('saved');
+const savedCount = $('saved-count');
 const historyBox = $('history-box');
 const historyList = $('history');
 const root = document.documentElement;
@@ -17,23 +23,28 @@ const root = document.documentElement;
 const SVG = 'http://www.w3.org/2000/svg';
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 const HISTORY_KEY = 'pr-history';
+const SAVED_KEY = 'pr-saved';
 const FILTER_KEY = 'pr-filters';
+const WHEEL_KEY = 'pr-wheel';
+const SOUND_KEY = 'pr-sound';
 const HISTORY_MAX = 12;
+const SAVED_MAX = 50;
 const SPIN_MS = 3200;
 // Narrow fields between the platforms; the chance is the visible size
 const SPECIALS = [{ key: 'jackpot', sign: '7' }, { key: 'joker', sign: '?' }, { key: 'blank', sign: '0' }];
-const SPECIALS_TOTAL = 72; // degrees for all special fields together
+const SPECIALS_TOTAL = 85; // degrees for all special fields together
 const JACKPOT_MODELS = 3;
-const JOKER_TASKS = 8;
+const JOKER_TASKS = 16;
 const BLANK_TEXTS = 5;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-let sources = [];   // all sources from the server
-let platforms = []; // active sources only
-let segments = [];  // fields of the wheel: platforms and special fields, with start and size in degrees
-let rotation = 0;   // current rotation of the wheel in degrees
+let sources = [];          // all sources from the server
+let platforms = [];        // active non-special sources
+let excluded = new Set();  // platform keys removed from the wheel by the user
+let segments = [];         // fields of the wheel: platforms and special fields, with start and size in degrees
+let rotation = 0;          // current rotation of the wheel in degrees
 let busy = false;
-let lastMode = null; // 'wheel' or the key of a source
+let lastMode = null;       // 'wheel', 'daily', or the key of a source
 let renderCard = renderIntro; // redraws the card in the current language
 
 /* ---------- Helpers ---------- */
@@ -75,13 +86,202 @@ function setAccent(color) {
   root.style.setProperty('--accent', safeColor(color));
 }
 
+function activePlatforms() {
+  const list = platforms.filter(src => !excluded.has(src.key));
+  return list.length ? list : platforms;
+}
+
 function setBusy(state) {
   againBtn.disabled = state;
+  dailyBtn.disabled = state;
   busy = state;
-  spinBtn.disabled = state;
+  spinBtn.disabled = state || !segments.length;
   fSpecial.disabled = state;
   legend.querySelectorAll('button').forEach(b => { b.disabled = state; });
-  buttons.querySelectorAll('button').forEach(b => { b.disabled = state || b.dataset.off === '1'; });
+  updatePlatformButtons();
+}
+
+/* ---------- Web Audio (synthetic wheel sounds, no audio files) ---------- */
+
+let soundEnabled = load(SOUND_KEY, true) !== false;
+let audioCtx = null;
+
+function getAudio() {
+  if (!soundEnabled) return null;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  try {
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  } catch (e) {
+    return null;
+  }
+}
+
+function playTick() {
+  const ctx = getAudio();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(920, now);
+  osc.frequency.exponentialRampToValueAtTime(260, now + 0.022);
+  gain.gain.setValueAtTime(0.08, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.024);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.026);
+}
+
+function playWin() {
+  const ctx = getAudio();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+    const start = now + i * 0.075;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.07, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.3);
+  });
+}
+
+function playBlank() {
+  const ctx = getAudio();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  [311.13, 233.08].forEach((freq, i) => {
+    const start = now + i * 0.14;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, start);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.88, start + 0.16);
+    gain.gain.setValueAtTime(0.07, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.2);
+  });
+}
+
+function soundIcon(on) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const speaker = document.createElementNS(SVG, 'path');
+  speaker.setAttribute('d', 'M11 5 6 9H2v6h4l5 4z');
+  svg.appendChild(speaker);
+  const wave = document.createElementNS(SVG, 'path');
+  wave.setAttribute('d', on ? 'M15.5 8.5a5 5 0 0 1 0 7M18.8 5.8a9 9 0 0 1 0 12.4' : 'M22 9l-6 6M16 9l6 6');
+  svg.appendChild(wave);
+  return svg;
+}
+
+function updateSoundButton() {
+  soundBtn.setAttribute('aria-pressed', String(soundEnabled));
+  const label = t(soundEnabled ? 'soundOn' : 'soundOff');
+  soundBtn.setAttribute('aria-label', label);
+  soundBtn.title = label;
+  soundBtn.replaceChildren(soundIcon(soundEnabled));
+}
+
+soundBtn.addEventListener('click', () => {
+  soundEnabled = !soundEnabled;
+  store(SOUND_KEY, soundEnabled);
+  updateSoundButton();
+  if (soundEnabled) playTick();
+});
+
+/* ---------- Icons ---------- */
+
+function starPoints(cx, cy) {
+  return Array.from({ length: 10 }, (_, i) => {
+    const [x, y] = polar(i * 36, i % 2 ? 4.6 : 11);
+    return `${x - 150 + cx},${y - 150 + cy}`;
+  }).join(' ');
+}
+
+function museumPath() {
+  // Classical facade: pediment, three columns, base (centred at 0,0 in a 22x22 box)
+  return 'M0 -9 L9.5 -3.5 H-9.5 Z M-7.5 -2 H-4.5 V6 H-7.5 Z M-1.5 -2 H1.5 V6 H-1.5 Z M4.5 -2 H7.5 V6 H4.5 Z M-9.5 7 H9.5 V9.5 H-9.5 Z';
+}
+
+function specialIconSvg(key) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '-11 -11 22 22');
+  svg.setAttribute('aria-hidden', 'true');
+  if (key === 'smithsonian') {
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', museumPath());
+    svg.appendChild(path);
+  } else {
+    const star = document.createElementNS(SVG, 'polygon');
+    star.setAttribute('points', starPoints(0, 0));
+    svg.appendChild(star);
+  }
+  return svg;
+}
+
+function arrowIcon() {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M7 17 17 7M8.5 7H17v8.5');
+  svg.appendChild(path);
+  return svg;
+}
+
+function bookmarkIcon() {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M6 4h12v17l-6-4-6 4z');
+  svg.appendChild(path);
+  return svg;
+}
+
+function shareIcon() {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13');
+  svg.appendChild(path);
+  return svg;
+}
+
+function checkIcon() {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M5 13l4 4L19 7');
+  svg.appendChild(path);
+  return svg;
+}
+
+function toggleIcon(included) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', included ? 'M3 8.5l3.2 3.2L13 4.8' : 'M4 8h8');
+  svg.appendChild(path);
+  return svg;
 }
 
 /* ---------- Wheel ---------- */
@@ -92,16 +292,17 @@ function polar(angle, r) {
 }
 
 function layoutSegments() {
-  // Sources without a platform of their own (NASA) are special fields with a star
+  const active = activePlatforms();
+  // Sources without a platform of their own (NASA, Smithsonian) are special fields
   const extra = sources.filter(s => s.special && s.enabled).map(src => ({ key: src.key, src }));
-  const specials = fSpecial.checked && platforms.length ? [...SPECIALS, ...extra] : [];
+  const specials = fSpecial.checked && active.length ? [...SPECIALS, ...extra] : [];
   const specialSize = specials.length ? SPECIALS_TOTAL / specials.length : 0;
-  const size = (360 - specials.length * specialSize) / platforms.length;
+  const size = active.length ? (360 - specials.length * specialSize) / active.length : 0;
   const list = [];
-  platforms.forEach((src, i) => {
+  active.forEach((src, i) => {
     list.push({ key: src.key, src, size });
     specials.forEach((sp, k) => {
-      if (Math.floor(k * platforms.length / specials.length) === i) list.push({ ...sp, special: true, size: specialSize });
+      if (Math.floor(k * active.length / specials.length) === i) list.push({ ...sp, special: true, size: specialSize });
     });
   });
   let start = 0;
@@ -143,11 +344,19 @@ function buildWheel() {
     const mid = a0 + seg.size / 2;
     const [tx, ty] = polar(mid, seg.special ? 108 : seg.size < 70 ? 104 : 95);
     if (seg.special && !seg.sign) {
-      const star = document.createElementNS(SVG, 'polygon');
-      star.setAttribute('class', 'sign');
-      star.setAttribute('points', starPoints(tx, ty));
-      star.setAttribute('transform', `rotate(${mid} ${tx} ${ty})`);
-      wheel.appendChild(star);
+      if (seg.key === 'smithsonian') {
+        const icon = document.createElementNS(SVG, 'path');
+        icon.setAttribute('class', 'sign');
+        icon.setAttribute('d', museumPath());
+        icon.setAttribute('transform', `translate(${tx} ${ty}) rotate(${mid}) scale(0.95)`);
+        wheel.appendChild(icon);
+      } else {
+        const star = document.createElementNS(SVG, 'polygon');
+        star.setAttribute('class', 'sign');
+        star.setAttribute('points', starPoints(tx, ty));
+        star.setAttribute('transform', `rotate(${mid} ${tx} ${ty})`);
+        wheel.appendChild(star);
+      }
       continue;
     }
     const label = document.createElementNS(SVG, 'text');
@@ -164,24 +373,13 @@ function buildWheel() {
   }
 }
 
-function starPoints(cx, cy) {
-  return Array.from({ length: 10 }, (_, i) => {
-    const [x, y] = polar(i * 36, i % 2 ? 4.6 : 11);
-    return `${x - 150 + cx},${y - 150 + cy}`;
-  }).join(' ');
+function specialDescription(key) {
+  const specific = 'special_' + key;
+  return (STRINGS[lang] && STRINGS[lang][specific]) || (STRINGS[DEFAULT_LANG] && STRINGS[DEFAULT_LANG][specific])
+    ? t(specific) : t('specialModel');
 }
 
-function starIcon() {
-  const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', '-11 -11 22 22');
-  svg.setAttribute('aria-hidden', 'true');
-  const star = document.createElementNS(SVG, 'polygon');
-  star.setAttribute('points', starPoints(0, 0));
-  svg.appendChild(star);
-  return svg;
-}
-
-// Explains the special fields below the wheel; a source like NASA can be rolled from here
+// Explains the special fields below the wheel; sources like NASA and Smithsonian can be rolled from here
 function renderLegend() {
   const specials = segments.filter(s => s.special);
   legend.hidden = !specials.length;
@@ -192,7 +390,7 @@ function renderLegend() {
     if (seg.sign) {
       item.appendChild(el('b', seg.sign));
     } else {
-      item.appendChild(starIcon());
+      item.appendChild(specialIconSvg(seg.key));
     }
     item.appendChild(el('span', seg.src ? seg.src.name : t(seg.key)));
     if (seg.src) {
@@ -207,7 +405,7 @@ function segmentAt(angle) {
   return segments.find(s => angle < s.start + s.size) || segments[segments.length - 1];
 }
 
-// The pointer flicks whenever an edge between two fields passes it
+// The pointer flicks and clicks whenever an edge between two fields passes it
 function flickPointer(until) {
   const pointer = document.querySelector('.pointer');
   let last = null;
@@ -217,6 +415,7 @@ function flickPointer(until) {
     const seg = segmentAt((360 - turned) % 360);
     if (last && seg !== last) {
       pointer.animate([{ transform: 'rotate(-20deg)' }, { transform: 'rotate(0deg)' }], { duration: 180, easing: 'ease-out' });
+      playTick();
     }
     last = seg;
     if (now < until) requestAnimationFrame(step);
@@ -264,8 +463,8 @@ function renderIntro() {
     const list = el('dl');
     for (const seg of specials) {
       const sign = el('dt', seg.sign || null);
-      if (!seg.sign) sign.appendChild(starIcon());
-      list.append(sign, el('dd', seg.src ? seg.src.name + ': ' + t('specialModel') : t(seg.key) + ': ' + t(seg.key + 'Hint')));
+      if (!seg.sign) sign.appendChild(specialIconSvg(seg.key));
+      list.append(sign, el('dd', seg.src ? seg.src.name + ': ' + specialDescription(seg.key) : t(seg.key) + ': ' + t(seg.key + 'Hint')));
     }
     parts.push(list);
   }
@@ -282,28 +481,56 @@ function revealCard() {
 }
 
 function rollAgain() {
-  roll(segments.some(s => s.key === lastMode) ? lastMode : 'wheel');
+  if (lastMode === 'daily') {
+    roll('wheel');
+    return;
+  }
+  const canRepeat = lastMode && (lastMode === 'wheel' || sources.some(s => s.key === lastMode && s.enabled));
+  roll(canRepeat ? lastMode : 'wheel');
 }
 
 function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+function randomTask() {
+  return 1 + Math.floor(Math.random() * JOKER_TASKS);
+}
+
+function dailyTask(dateStr) {
+  let h = 0;
+  for (let i = 0; i < dateStr.length; i++) h = (h * 31 + dateStr.charCodeAt(i)) >>> 0;
+  return 1 + (h % JOKER_TASKS);
+}
+
 async function roll(mode) {
   if (busy || !segments.length) return;
-  const seg = mode === 'wheel' ? segmentAt(Math.random() * 360) : segments.find(s => s.key === mode);
-  if (!seg) return;
+  let seg = mode === 'wheel' ? segmentAt(Math.random() * 360) : segments.find(s => s.key === mode);
+  let directSrc = null;
+  if (!seg && mode !== 'wheel') {
+    directSrc = sources.find(s => s.key === mode && s.enabled) || null;
+    if (!directSrc) return;
+  }
+  if (!seg && !directSrc) return;
+  getAudio(); // unlock audio context inside the user gesture
   lastMode = mode;
   setBusy(true);
-  if (mode !== 'wheel') setAccent(seg.src.color);
-  setCard(() => card.replaceChildren(el('small', mode === 'wheel' ? t('spinning') : t('rollingOn', { name: seg.src.name }))));
+  const src = directSrc || (seg && seg.src);
+  if (mode !== 'wheel' && src) setAccent(src.color);
+  setCard(() => card.replaceChildren(el('small', mode === 'wheel' ? t('spinning') : t('rollingOn', { name: src.name }))));
   card.classList.add('rolling');
   // The result or the error only shows once the wheel has stopped
-  const spin = spinTo(seg);
+  const spin = seg ? spinTo(seg) : Promise.resolve();
   try {
-    if (seg.key === 'jackpot') await rollJackpot(spin);
-    else if (seg.key === 'blank') await rollBlank(spin);
-    else await rollModel(seg.src || pick(platforms), spin, seg.key === 'joker' ? 1 + Math.floor(Math.random() * JOKER_TASKS) : 0);
+    if (seg && seg.key === 'jackpot') {
+      await rollJackpot(spin);
+    } else if (seg && seg.key === 'blank') {
+      await rollBlank(spin);
+    } else {
+      const targetSrc = src || pick(activePlatforms());
+      const task = (seg && seg.key === 'joker') || fChallenge.checked ? randomTask() : 0;
+      await rollModel(targetSrc, spin, task);
+    }
   } finally {
     setBusy(false);
     againBtn.hidden = false;
@@ -319,6 +546,10 @@ async function rollModel(src, spin, task) {
     await spin;
     show(m, src, task);
     remember(m);
+    if (src.special) {
+      playWin();
+      confetti();
+    }
   } catch (e) {
     await spin;
     setAccent(src.color);
@@ -326,9 +557,41 @@ async function rollModel(src, spin, task) {
   }
 }
 
-// Three models at once, from different platforms if possible
+async function rollDaily() {
+  if (busy) return;
+  getAudio();
+  lastMode = 'daily';
+  setBusy(true);
+  setCard(() => card.replaceChildren(el('small', t('dailyLoading'))));
+  card.classList.add('rolling');
+  try {
+    const r = await fetch('/api/daily');
+    let m = null;
+    try { m = await r.json(); } catch (e) { /* non-JSON proxy error */ }
+    if (!r.ok || !m) {
+      const err = new Error((m && m.error) || r.statusText || String(r.status));
+      err.code = m && m.code;
+      throw err;
+    }
+    const src = sources.find(s => s.key === m.source) || null;
+    const task = fChallenge.checked ? dailyTask(String(m.date || '')) : 0;
+    show(m, src, task, { daily: true });
+    remember(m);
+    playWin();
+  } catch (e) {
+    showError(e.code === 'unavailable' ? () => t('dailyUnavailable') : errorText(e, null));
+  } finally {
+    setBusy(false);
+    againBtn.hidden = false;
+    againBtn.classList.remove('off');
+    revealCard();
+  }
+}
+
+// Three models at once, from different active platforms if possible
 async function rollJackpot(spin) {
-  const order = platforms.map(src => [Math.random(), src]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  const pool = activePlatforms();
+  const order = pool.map(src => [Math.random(), src]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
   const chosen = Array.from({ length: JACKPOT_MODELS }, (_, i) => order[i % order.length]);
   const results = await Promise.allSettled(chosen.map(fetchModel));
   await spin;
@@ -339,15 +602,17 @@ async function rollJackpot(spin) {
     else showError(errorText(results[failed].reason, chosen[failed]));
     return;
   }
+  const task = fChallenge.checked ? randomTask() : 0;
   setCard(() => {
     const row = el('div', null, { class: 'choices' });
     row.append(...hits.map(h => makeTile(cleanEntry(h.m), () => {
-      show(h.m, h.src);
+      show(h.m, h.src, task);
       remember(h.m);
     })));
     card.replaceChildren(el('strong', t('jackpot')), el('small', t('jackpotPick')), row);
     card.classList.add('jackpot');
   });
+  playWin();
   confetti();
 }
 
@@ -360,17 +625,19 @@ async function rollBlank(spin) {
     card.replaceChildren(el('small', t('blank' + n)), again);
   });
   card.classList.add('blank');
+  playBlank();
 }
 
 function confetti() {
   if (reducedMotion.matches) return;
+  const pool = activePlatforms();
   const box = el('div', null, { class: 'confetti', 'aria-hidden': 'true' });
   for (let i = 0; i < 48; i++) {
     const bit = el('i');
     bit.style.setProperty('--x', Math.random() * 100 + '%');
     bit.style.setProperty('--delay', Math.random() * 0.7 + 's');
     bit.style.setProperty('--turn', Math.random() * 900 - 450 + 'deg');
-    if (i % 3) bit.style.setProperty('--bit', safeColor(platforms[i % platforms.length].color));
+    if (i % 3 && pool.length) bit.style.setProperty('--bit', safeColor(pool[i % pool.length].color));
     box.appendChild(bit);
   }
   card.appendChild(box);
@@ -409,22 +676,56 @@ function filterNote(src) {
   return null;
 }
 
-function show(m, src, task) {
+async function shareModel(m, task, btn) {
+  const url = safeUrl(m.url);
+  if (!url) return;
+  const title = m.title || t('untitled');
+  const taskLine = task ? t('joker' + task) : '';
+  const summary = taskLine ? `${title} — ${taskLine}` : title;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Print Roulette', text: summary, url });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+  }
+  const copyText = [title, taskLine, url].filter(Boolean).join('\n');
+  let copied = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(copyText);
+      copied = true;
+    } catch (e) { /* fall back below */ }
+  }
+  if (!copied) {
+    const area = el('textarea', copyText, { readonly: '', style: 'position:fixed;opacity:0' });
+    document.body.appendChild(area);
+    area.select();
+    try { copied = document.execCommand('copy'); } catch (e) { /* ignore */ }
+    area.remove();
+  }
+  if (copied && btn) {
+    btn.classList.add('is-done');
+    btn.title = t('shareCopied');
+    btn.setAttribute('aria-label', t('shareCopied'));
+    btn.replaceChildren(checkIcon());
+    setTimeout(() => {
+      if (!btn.isConnected) return;
+      btn.classList.remove('is-done');
+      btn.title = t('share');
+      btn.setAttribute('aria-label', t('share'));
+      btn.replaceChildren(shareIcon());
+    }, 1800);
+  }
+}
+
+function show(m, src, task, opts) {
   againBtn.classList.remove('off');
-  setCard(() => renderResult(m, src, task));
+  setCard(() => renderResult(m, src, task, opts));
 }
 
-function arrowIcon() {
-  const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(SVG, 'path');
-  path.setAttribute('d', 'M7 17 17 7M8.5 7H17v8.5');
-  svg.appendChild(path);
-  return svg;
-}
-
-function renderResult(m, src, task) {
+function renderResult(m, src, task, opts) {
   const url = safeUrl(m.url);
   if (!url) {
     card.replaceChildren(el('small', t('invalidLink'), { class: 'error' }));
@@ -449,37 +750,134 @@ function renderResult(m, src, task) {
         media.prepend(el('img', null, { class: 'backdrop', src: img.src, alt: '', 'aria-hidden': 'true', referrerpolicy: 'no-referrer' }));
       }
       img.classList.add('loaded');
-      img.onload = null;
     };
+    // Some preview images take a second to appear on the CDN
     img.onerror = () => {
-      // Cults and Thingiverse create preview images only on the first request
-      if (!img.isConnected || ++tries > 3) { img.remove(); return; }
-      setTimeout(() => { if (img.isConnected) img.src = image + '#' + tries; }, 3000 * tries);
+      if (++tries > 2) return img.remove();
+      setTimeout(() => { if (img.isConnected) img.src = image; }, tries * 800);
     };
     media.appendChild(img);
   }
-  media.appendChild(el('span', m.sourceName, { class: 'badge' }));
-  if (task) media.appendChild(el('span', t('joker') + ': ' + t('joker' + task), { class: 'task' }));
-  const link = { href: url, target: '_blank', rel: 'noopener noreferrer' };
+  if (m.sourceName) media.appendChild(el('span', m.sourceName, { class: 'badge' }));
+  if (opts && opts.daily) media.appendChild(el('span', t('daily'), { class: 'daily-badge' }));
+  if (task) media.appendChild(el('div', t('joker' + task), { class: 'task' }));
+
   const text = el('div', null, { class: 'text' });
-  text.appendChild(el('a', title, { ...link, class: 'title' }));
-  if (m.creator) text.appendChild(el('small', t('by', { creator: m.creator })));
-  const note = src ? filterNote(src) : null;
+  text.appendChild(el('a', title, { class: 'title', href: url, target: '_blank', rel: 'noopener noreferrer' }));
+  const meta = m.creator ? t('by', { creator: m.creator }) : t('opens', { source: m.sourceName || '' });
+  text.appendChild(el('small', meta));
+  const note = src && !(opts && opts.daily) && filterNote(src);
   if (note) text.appendChild(el('span', note, { class: 'note' }));
-  const opens = t('opens', { source: m.sourceName });
-  const open = el('a', null, { ...link, class: 'open', title: opens, 'aria-label': title + ', ' + opens });
+
+  const actions = el('div', null, { class: 'actions' });
+
+  const savedNow = isSaved(url);
+  const saveBtn = el('button', null, {
+    type: 'button',
+    class: 'action-btn save' + (savedNow ? ' is-saved' : ''),
+    'aria-pressed': String(savedNow),
+    'aria-label': t(savedNow ? 'saveRemove' : 'saveAdd'),
+    title: t(savedNow ? 'saveRemove' : 'saveAdd'),
+  });
+  saveBtn.appendChild(bookmarkIcon());
+  saveBtn.addEventListener('click', () => {
+    const nowSaved = toggleSaved(m);
+    saveBtn.classList.toggle('is-saved', nowSaved);
+    saveBtn.setAttribute('aria-pressed', String(nowSaved));
+    const lbl = t(nowSaved ? 'saveRemove' : 'saveAdd');
+    saveBtn.setAttribute('aria-label', lbl);
+    saveBtn.title = lbl;
+  });
+
+  const shareBtn = el('button', null, {
+    type: 'button',
+    class: 'action-btn share',
+    'aria-label': t('share'),
+    title: t('share'),
+  });
+  shareBtn.appendChild(shareIcon());
+  shareBtn.addEventListener('click', () => shareModel(m, task, shareBtn));
+
+  const open = el('a', null, {
+    class: 'open', href: url, target: '_blank', rel: 'noopener noreferrer',
+    'aria-label': title + ' — ' + t('opens', { source: m.sourceName || '' }),
+  });
   open.appendChild(arrowIcon());
+
+  actions.append(saveBtn, shareBtn, open);
+
   const info = el('div', null, { class: 'info' });
-  info.append(text, open);
+  info.append(text, actions);
   card.replaceChildren(media, info);
   card.classList.add('hit');
 }
 
-function updateButtonTitles() {
-  buttons.querySelectorAll('button[data-off="1"]').forEach(b => { b.title = t('notConfigured', { name: b.textContent }); });
+/* ---------- Platform chips & wheel selection ---------- */
+
+function buildPlatformButtons() {
+  buttons.replaceChildren();
+  for (const src of sources.filter(s => !s.special)) {
+    const chip = el('div', null, { class: 'platform-chip' + (src.enabled ? '' : ' is-off'), 'data-key': src.key });
+    chip.style.setProperty('--btn', src.color);
+
+    const rollBtn = el('button', src.name, { type: 'button', class: 'direct-roll' });
+    if (!src.enabled) {
+      rollBtn.disabled = true;
+      rollBtn.dataset.off = '1';
+    } else {
+      rollBtn.addEventListener('click', () => roll(src.key));
+    }
+    chip.appendChild(rollBtn);
+
+    if (src.enabled) {
+      const tog = el('button', null, { type: 'button', class: 'direct-toggle' });
+      tog.addEventListener('click', () => {
+        if (busy) return;
+        const onWheel = !excluded.has(src.key);
+        if (onWheel && activePlatforms().length <= 1) return;
+        if (onWheel) excluded.add(src.key);
+        else excluded.delete(src.key);
+        store(WHEEL_KEY, [...excluded]);
+        buildWheel();
+        updatePlatformButtons();
+      });
+      chip.appendChild(tog);
+    }
+    buttons.appendChild(chip);
+  }
+  updatePlatformButtons();
 }
 
-/* ---------- History ---------- */
+function updatePlatformButtons() {
+  const activeCount = activePlatforms().length;
+  buttons.querySelectorAll('.platform-chip').forEach(chip => {
+    const key = chip.dataset.key;
+    const src = sources.find(s => s.key === key);
+    if (!src) return;
+    const rollBtn = chip.querySelector('.direct-roll');
+    if (!src.enabled) {
+      rollBtn.disabled = true;
+      rollBtn.title = t('notConfigured', { name: src.name });
+      return;
+    }
+    rollBtn.disabled = busy;
+    rollBtn.title = t('specialDirect', { name: src.name });
+    const onWheel = !excluded.has(key);
+    chip.classList.toggle('is-excluded', !onWheel);
+    const tog = chip.querySelector('.direct-toggle');
+    if (tog) {
+      const locked = onWheel && activeCount <= 1;
+      tog.disabled = busy || locked;
+      tog.setAttribute('aria-pressed', String(onWheel));
+      const lbl = locked ? t('wheelMinOne') : t(onWheel ? 'wheelExclude' : 'wheelInclude', { name: src.name });
+      tog.setAttribute('aria-label', lbl);
+      tog.title = lbl;
+      tog.replaceChildren(toggleIcon(onWheel));
+    }
+  });
+}
+
+/* ---------- History & Saved list ---------- */
 
 function cleanEntry(m) {
   const url = safeUrl(m && m.url);
@@ -509,6 +907,33 @@ function remember(m) {
   historyList.scrollLeft = 0;
 }
 
+function getSaved() {
+  const list = load(SAVED_KEY, []);
+  return Array.isArray(list) ? list.map(cleanEntry).filter(Boolean).slice(0, SAVED_MAX) : [];
+}
+
+function isSaved(url) {
+  return getSaved().some(item => item.url === url);
+}
+
+function toggleSaved(m) {
+  const entry = cleanEntry(m);
+  if (!entry) return false;
+  const list = getSaved();
+  const exists = list.some(item => item.url === entry.url);
+  const next = exists ? list.filter(item => item.url !== entry.url) : [entry, ...list].slice(0, SAVED_MAX);
+  store(SAVED_KEY, next);
+  renderSaved();
+  return !exists;
+}
+
+function removeSaved(url) {
+  const next = getSaved().filter(item => item.url !== url);
+  store(SAVED_KEY, next);
+  renderSaved();
+  if (card.classList.contains('hit')) renderCard();
+}
+
 function makeTile(h, onClick) {
   const b = el('button', null, { type: 'button', class: 'tile', title: (h.title || t('untitled')) + ' (' + h.sourceName + ')' });
   b.style.setProperty('--c', h.color);
@@ -525,7 +950,8 @@ function makeTile(h, onClick) {
   return b;
 }
 
-let tiles = new Map(); // existing tiles are reused so that their images do not load again
+let historyTiles = new Map();
+let savedTiles = new Map();
 
 function renderHistory() {
   const list = getHistory();
@@ -533,7 +959,7 @@ function renderHistory() {
   historyBox.hidden = list.length === 0;
   historyList.replaceChildren(...list.map(h => {
     const key = JSON.stringify([h, t('untitled')]);
-    const known = tiles.get(key);
+    const known = historyTiles.get(key);
     if (known) {
       next.set(key, known);
       return known;
@@ -546,12 +972,53 @@ function renderHistory() {
     next.set(key, b);
     return b;
   }));
-  tiles = next;
+  historyTiles = next;
+}
+
+function renderSaved() {
+  const list = getSaved();
+  const next = new Map();
+  savedBox.hidden = list.length === 0;
+  savedCount.textContent = list.length ? `(${list.length})` : '';
+  savedList.replaceChildren(...list.map(h => {
+    const key = JSON.stringify([h, t('untitled'), t('saveRemove')]);
+    const known = savedTiles.get(key);
+    if (known) {
+      next.set(key, known);
+      return known;
+    }
+    const wrap = el('div', null, { class: 'tile-wrap' });
+    const tile = makeTile(h, () => {
+      if (busy) return;
+      show(h, null);
+      revealCard();
+    });
+    const rem = el('button', '×', {
+      type: 'button',
+      class: 'tile-remove',
+      'aria-label': t('saveRemove'),
+      title: t('saveRemove'),
+    });
+    rem.addEventListener('click', e => {
+      e.stopPropagation();
+      removeSaved(h.url);
+    });
+    wrap.append(tile, rem);
+    next.set(key, wrap);
+    return wrap;
+  }));
+  savedTiles = next;
 }
 
 $('history-clear').addEventListener('click', () => {
   store(HISTORY_KEY, []);
   renderHistory();
+});
+
+$('saved-clear').addEventListener('click', () => {
+  store(SAVED_KEY, []);
+  renderSaved();
+  if (card.classList.contains('hit')) renderCard();
 });
 
 /* ---------- Filters and keyboard ---------- */
@@ -560,18 +1027,25 @@ const savedFilters = load(FILTER_KEY, {});
 if (typeof savedFilters.free === 'boolean') fFree.checked = savedFilters.free;
 if (typeof savedFilters.safe === 'boolean') fSafe.checked = savedFilters.safe;
 if (typeof savedFilters.special === 'boolean') fSpecial.checked = savedFilters.special;
-[fFree, fSafe, fSpecial].forEach(f => f.addEventListener('change', () => {
-  store(FILTER_KEY, { free: fFree.checked, safe: fSafe.checked, special: fSpecial.checked });
+if (typeof savedFilters.challenge === 'boolean') fChallenge.checked = savedFilters.challenge;
+[fFree, fSafe, fSpecial, fChallenge].forEach(f => f.addEventListener('change', () => {
+  store(FILTER_KEY, {
+    free: fFree.checked,
+    safe: fSafe.checked,
+    special: fSpecial.checked,
+    challenge: fChallenge.checked,
+  });
 }));
 fSpecial.addEventListener('change', buildWheel);
 
 spinBtn.addEventListener('click', () => roll('wheel'));
 againBtn.addEventListener('click', rollAgain);
+dailyBtn.addEventListener('click', rollDaily);
 
 document.addEventListener('keydown', e => {
   if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  const t = e.target;
-  if (t && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName) || t.isContentEditable)) return;
+  const target = e.target;
+  if (target && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(target.tagName) || target.isContentEditable)) return;
   e.preventDefault();
   rollAgain();
 });
@@ -584,18 +1058,14 @@ fetch('/api/sources').then(r => {
 }).then(list => {
   sources = list.map(s => ({ ...s, color: safeColor(s.color), filters: s.filters || { free: false, nsfw: false } }));
   platforms = sources.filter(s => s.enabled && !s.special);
-  buildWheel();
-  for (const src of sources.filter(s => !s.special)) {
-    const b = el('button', src.name, { type: 'button' });
-    b.style.setProperty('--btn', src.color);
-    if (!src.enabled) {
-      b.disabled = true;
-      b.dataset.off = '1';
-    }
-    b.addEventListener('click', () => roll(src.key));
-    buttons.appendChild(b);
+  const savedExcluded = load(WHEEL_KEY, []);
+  if (Array.isArray(savedExcluded)) {
+    const valid = new Set(platforms.map(p => p.key));
+    excluded = new Set(savedExcluded.filter(k => valid.has(k)));
+    if (excluded.size >= platforms.length) excluded.clear();
   }
-  updateButtonTitles();
+  buildWheel();
+  buildPlatformButtons();
   if (!segments.length) {
     spinBtn.disabled = true;
     showError(() => t('noPlatform'));
@@ -613,12 +1083,16 @@ for (const [code, name] of Object.entries(LANGUAGES)) {
 langSelect.value = lang;
 langSelect.addEventListener('change', () => {
   setLang(langSelect.value);
-  updateButtonTitles();
+  updateSoundButton();
+  updatePlatformButtons();
   buildWheel();
+  renderSaved();
   renderHistory();
   renderCard();
 });
 
 applyStatic();
+updateSoundButton();
 renderCard();
+renderSaved();
 renderHistory();

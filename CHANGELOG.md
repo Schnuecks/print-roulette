@@ -2,6 +2,17 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 1.0.0
+
+- Neues Spezialfeld **Smithsonian**: druckbare CC0-STL-Modelle aus der Smithsonian-3D-Sammlung (ohne API-Schlüssel, einmal täglich geladen, auch direkt über die Legende würfelbar).
+- **Challenge-Modus**: versieht auf Wunsch jeden Wurf automatisch mit einer Zusatzaufgabe; der Aufgaben-Pool wächst von 8 auf 16 Aufgaben in allen sechs Sprachen.
+- **Druck des Tages** (`/api/daily`): ein gemeinsames, kostenloses und jugendfreies Zufallsmodell pro UTC-Tag für alle Besucher, im Arbeitsspeicher zwischengespeichert.
+- **Rad-Sound & Konfetti**: synthetisches Klackern über die Web Audio API synchron zum Zeiger, kleine Fanfare und Konfetti bei Jackpot, NASA und Smithsonian sowie kurzer Ton bei einer Niete – oben rechts stummschaltbar.
+- **Merkliste** („Später drucken“): Modelle direkt auf der Ergebniskarte dauerhaft im eigenen Browser merken und im eigenen Bereich verwalten.
+- **Ergebnis teilen**: Treffer (inklusive eventueller Aufgabe) per Share-Dialog oder Zwischenablage teilen.
+- **Rad anpassen**: einzelne Plattformen lassen sich direkt an ihren Chips vom Rad nehmen und wieder hinzufügen (mindestens eine bleibt aktiv).
+- **Web-App-Manifest** (`manifest.webmanifest`) zum Ablegen auf dem Smartphone-Homescreen.
+
 ## 0.8.4
 
 - Aktualisiertes Basis-Image mit Sicherheitsupdates für Systempakete (`sqlite-libs`).

@@ -27,11 +27,19 @@ straight to its page, for the evenings when you want to print something but don'
 
 ## Features
 
-- **Prize wheel** in the platform colours: spin for a random platform, or click a segment or
-  button to roll on one platform directly
+- **Prize wheel** in the platform colours: spin for a random platform, click a segment or button
+  to roll on one platform directly, or toggle individual platforms on and off the wheel
 - **Special fields** in gold, can be switched off: 7 is the jackpot (three models, pick one), ? is
-  the joker (a model with an extra task), 0 is a blank with a free spin, and the star is a
-  printable model from NASA (can also be rolled directly); a legend below the wheel explains them
+  the joker (a model with an extra task), 0 is a blank with a free spin, the star is a printable
+  model from NASA, and the museum icon is an Open Access model from the Smithsonian (both can also
+  be rolled directly); a legend below the wheel explains them
+- **Challenge mode:** optionally attach a random extra task (16 tasks in total) to every roll
+- **Daily print:** one shared free, SFW model per UTC day for all visitors, cached in memory
+- **Synthetic wheel sound & confetti:** clicks as each segment passes the pointer, with a small
+  fanfare on jackpot, NASA and Smithsonian (can be muted in the top bar; confetti respects
+  “reduce motion”)
+- **Saved list & sharing:** bookmark models in your browser for later and share results (including
+  any challenge task) via the Web Share API or clipboard
 - **Preview image, title and creator** wherever the platform provides them; every result
   links to the original model page
 - **Filters** for free models only and for hiding NSFW content (on by default)
@@ -40,7 +48,8 @@ straight to its page, for the evenings when you want to print something but don'
 - **Six languages:** English, German, French, Spanish, Italian and Dutch; the browser language is
   used by default, the choice is remembered
 - **No database, no login, no tracking:** nothing is stored on the server
-- **Light and dark mode**, works on phones, respects “reduce motion”
+- **Light and dark mode**, installable on phone home screens (web app manifest), respects “reduce
+  motion”
 - **Small container:** standard library only, runs as a non-root user with a read-only file
   system and a built-in health check
 
@@ -54,6 +63,7 @@ straight to its page, for the evenings when you want to print something but don'
 | Thingiverse | official REST API, random model ID | app token | always free | ✓ |
 | MyMiniFactory | official REST API, random page of the search | API key | ✓ | – |
 | NASA (special field) | [public GitHub repository](https://github.com/nasa/NASA-3D-Resources) | none | always free | nothing to filter |
+| Smithsonian (special field) | [Smithsonian 3D Open Access API](https://3d.si.edu/) (CC0 STL) | none | always free | nothing to filter |
 
 Platforms without access are greyed out and left off the wheel.
 
@@ -148,7 +158,8 @@ Every variable holding a credential can also be given as `NAME_FILE`, pointing t
 - Cults3D: at most one API call every three minutes, results are kept in a pool, well
   below the daily limit. Each model is shown once before the pool repeats itself.
 - MyMiniFactory: normally at most one API call per minute with 20 entries, kept in a pool as well.
-- NASA: the file list is loaded once a day.
+- NASA and Smithsonian: each catalog is loaded once a day.
+- Daily print: rolled at most once per UTC day and cached in memory for all visitors.
 - Printables and Thingiverse: one request per roll, plus a short daily probe for new IDs.
 - Every request identifies itself with an honest user agent.
 

@@ -27,11 +27,22 @@ verlinkt direkt auf dessen Seite. Für die Abende, an denen du etwas drucken wil
 
 ## Funktionen
 
-- **Glücksrad** in den Plattformfarben: drehen für eine zufällige Plattform, oder per Klick
-  auf ein Segment oder einen Button gezielt auf einer Plattform würfeln
+- **Glücksrad** in den Plattformfarben: drehen für eine zufällige Plattform, per Klick auf ein
+  Segment oder einen Button gezielt auf einer Plattform würfeln, oder einzelne Plattformen fürs
+  Rad an- und abwählen
 - **Spezialfelder** in Gold, abschaltbar: 7 ist der Jackpot (drei Modelle, such dir eins aus), ? der
-  Joker (ein Modell mit Zusatzaufgabe), 0 die Niete mit Freidreh, und der Stern ein druckbares
-  Modell der NASA (auch direkt würfelbar); eine Legende unter dem Rad erklärt sie
+  Joker (ein Modell mit Zusatzaufgabe), 0 die Niete mit Freidreh, der Stern ein druckbares Modell
+  der NASA und das Museums-Symbol ein Open-Access-Modell vom Smithsonian (beide auch direkt
+  würfelbar); eine Legende unter dem Rad erklärt sie
+- **Challenge-Modus:** versieht auf Wunsch jeden Wurf automatisch mit einer zufälligen
+  Zusatzaufgabe (insgesamt 16 Aufgaben)
+- **Druck des Tages:** ein gemeinsames kostenloses, jugendfreies Zufallsmodell pro UTC-Tag für
+  alle Besucher, im Arbeitsspeicher zwischengespeichert
+- **Rad-Sound & Konfetti:** synthetisches Klackern über die Web Audio API an jeder Feldkante,
+  kleine Fanfare bei Jackpot, NASA und Smithsonian (oben stummschaltbar; Konfetti beachtet
+  „Bewegung reduzieren“)
+- **Merkliste & Teilen:** interessante Modelle dauerhaft im eigenen Browser merken und Treffer
+  (inklusive eventueller Aufgabe) per Share-Dialog oder Zwischenablage teilen
 - **Vorschaubild, Titel und Ersteller,** soweit die Plattform sie liefert; jeder Treffer
   verlinkt auf die Originalseite des Modells
 - **Filter** für nur kostenlose Modelle und zum Ausblenden von NSFW-Inhalten (standardmäßig an)
@@ -40,7 +51,8 @@ verlinkt direkt auf dessen Seite. Für die Abende, an denen du etwas drucken wil
 - **Sechs Sprachen:** Deutsch, Englisch, Französisch, Spanisch, Italienisch und Niederländisch;
   vorgegeben ist die Browsersprache, die Wahl merkt sich der Browser
 - **Keine Datenbank, kein Login, kein Tracking:** auf dem Server wird nichts gespeichert
-- **Hell und dunkel,** funktioniert auf dem Handy, beachtet „Bewegung reduzieren“
+- **Hell und dunkel,** auf dem Handy als Web-App ablegbar (Web-App-Manifest), beachtet „Bewegung
+  reduzieren“
 - **Kleiner Container:** nur Standardbibliothek, läuft ohne Root mit schreibgeschütztem
   Dateisystem und eingebautem Healthcheck
 
@@ -54,6 +66,7 @@ verlinkt direkt auf dessen Seite. Für die Abende, an denen du etwas drucken wil
 | Thingiverse | offizielle REST-API, zufällige Modell-ID | App-Token | immer kostenlos | ✓ |
 | MyMiniFactory | offizielle REST-API, zufällige Seite der Suche | API-Schlüssel | ✓ | – |
 | NASA (Spezialfeld) | [öffentliches GitHub-Repository](https://github.com/nasa/NASA-3D-Resources) | keiner | immer kostenlos | nichts zu filtern |
+| Smithsonian (Spezialfeld) | [Smithsonian 3D Open Access API](https://3d.si.edu/) (CC0-STL) | keiner | immer kostenlos | nichts zu filtern |
 
 Plattformen ohne Zugang sind ausgegraut und fehlen auf dem Rad.
 
@@ -149,7 +162,8 @@ Jede Variable mit einem Zugang kann auch als `NAME_FILE` auf eine Datei zeigen.
 - Cults3D: höchstens ein API-Aufruf alle drei Minuten, die Treffer liegen in einem Vorrat,
   weit unter dem Tageslimit. Jedes Modell kommt einmal dran, bevor sich der Vorrat wiederholt.
 - MyMiniFactory: normalerweise höchstens ein API-Aufruf pro Minute mit 20 Einträgen, auch sie liegen in einem Vorrat.
-- NASA: Die Dateiliste wird einmal am Tag geladen.
+- NASA und Smithsonian: Die Modelllisten werden jeweils einmal am Tag geladen.
+- Druck des Tages: Wird höchstens einmal pro UTC-Tag gewürfelt und im Arbeitsspeicher für alle Besucher zwischengespeichert.
 - Printables und Thingiverse: eine Anfrage pro Wurf, dazu eine kurze tägliche Suche nach
   neuen IDs.
 - Jede Anfrage gibt sich mit einem ehrlichen User-Agent zu erkennen.
